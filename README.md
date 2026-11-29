@@ -136,3 +136,5 @@ CPU rendering operations, presets, composition settings and limits are documente
 The [immutable render task runner](docs/render-task-runner.md) accepts `kubereel render --task PATH`, verifies source integrity, applies bounded CPU rendering and emits the published output digest. The same image contains the control plane and runner; distributed task transport remains pending R13.
 
 R07 adds the [durable rendering lifecycle](docs/render-task-lifecycle.md): SQLite task/attempt snapshots, fenced transitions and crash-safe output publication. Standalone scene submission and execution remain R08; Kubernetes scene Jobs and task-scoped HTTP transfers remain R09–R13.
+
+R08 enables [standalone CPU scene rendering](docs/standalone-rendering.md) from uploaded assets through the authenticated API. A bounded in-process pool persists status and validated output; Kubernetes scene execution remains R09–R13. `RENDER_CONCURRENCY` defaults to 2.

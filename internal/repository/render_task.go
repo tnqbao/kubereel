@@ -105,6 +105,15 @@ func (r *RenderTasks) List(ctx context.Context, owner, projectID, cursor string,
 // CreateDraft pins a current scene revision and verifies all snapshot inputs against
 // its owned READY asset records while holding the SQLite writer lock.
 func (r *RenderTasks) CreateDraft(ctx context.Context, owner string, item task.Task) error {
+	return r.create(ctx, owner, item, task.Draft)
+}
+
+// Enqueue atomically persists a fully validated task and its QUEUED attempt.
+func (r *RenderTasks) Enqueue(ctx context.Context, owner string, item task.Task) error {
+	return r.create(ctx, owner, item, task.Queued)
+}
+
+func (r *RenderTasks) create(ctx context.Context, owner string, item task.Task, state task.State) error {
 	if item.MaxAttempts == 0 {
 		item.MaxAttempts = 3
 	}
@@ -158,17 +167,17 @@ func (r *RenderTasks) CreateDraft(ctx context.Context, owner string, item task.T
 		}
 	}
 	var active bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM render_tasks WHERE scene_id=? AND revision=? AND state NOT IN ('COMPLETED','FAILED','CANCELLED'))`, item.SceneID, item.Revision).Scan(&active); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM render_tasks WHERE scene_id=? AND revision=?)`, item.SceneID, item.Revision).Scan(&active); err != nil {
 		return fmt.Errorf("check active scene rendering: %w", err)
 	}
 	if active {
 		return project.ErrConflict
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO render_tasks(id,project_id,scene_id,revision,execution_mode,state,current_attempt,max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,'DRAFT',?,?,?,?)`, item.ID, item.ProjectID, item.SceneID, item.Revision, item.ExecutionMode, item.Attempt.ID, item.MaxAttempts, formatTimestamp(item.CreatedAt), formatTimestamp(item.UpdatedAt))
+	_, err = tx.ExecContext(ctx, `INSERT INTO render_tasks(id,project_id,scene_id,revision,execution_mode,state,current_attempt,max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, item.ID, item.ProjectID, item.SceneID, item.Revision, item.ExecutionMode, state, item.Attempt.ID, item.MaxAttempts, formatTimestamp(item.CreatedAt), formatTimestamp(item.UpdatedAt))
 	if err != nil {
 		return fmt.Errorf("create render task: %w", err)
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO render_attempts(id,task_id,number,state,spec) VALUES(?,?,1,'DRAFT',?)`, item.Attempt.ID, item.ID, string(raw))
+	_, err = tx.ExecContext(ctx, `INSERT INTO render_attempts(id,task_id,number,state,spec) VALUES(?,?,1,?,?)`, item.Attempt.ID, item.ID, state, string(raw))
 	if err != nil {
 		return fmt.Errorf("create render attempt: %w", err)
 	}

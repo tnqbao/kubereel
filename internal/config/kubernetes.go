@@ -27,7 +27,7 @@ type KubernetesConfig struct {
 
 func loadKubernetesConfig() (KubernetesConfig, error) {
 	mode := os.Getenv(EnvExecutionMode)
-	if mode == "" {
+	if mode == "" || mode == "standalone" {
 		return KubernetesConfig{}, nil
 	}
 

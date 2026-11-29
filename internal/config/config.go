@@ -15,6 +15,7 @@ const (
 	EnvArtifactMaxBytes         = "ARTIFACT_MAX_BYTES"
 	EnvAssetQuotaBytes          = "ASSET_QUOTA_BYTES"
 	EnvArtifactRetentionSeconds = "ARTIFACT_RETENTION_SECONDS"
+	EnvRenderConcurrency        = "RENDER_CONCURRENCY"
 	EnvExecutionMode            = "EXECUTION_MODE"
 	EnvNamespace                = "NAMESPACE"
 	EnvJobImage                 = "JOB_IMAGE"
@@ -62,6 +63,7 @@ type AuthConfig struct {
 
 // Config holds the application settings across standalone and Kubernetes modes.
 type Config struct {
+	RenderConcurrency int
 	Address           string
 	Database          string
 	AssetQuotaBytes   int64
@@ -75,10 +77,11 @@ type Config struct {
 // Defaults returns the baseline application settings.
 func Defaults() Config {
 	return Config{
-		Address:          defaultAddress,
-		Database:         defaultDatabasePath,
-		ArtifactMaxBytes: defaultArtifactMaxBytes,
-		AssetQuotaBytes:  5 << 30,
+		Address:           defaultAddress,
+		RenderConcurrency: 2,
+		Database:          defaultDatabasePath,
+		ArtifactMaxBytes:  defaultArtifactMaxBytes,
+		AssetQuotaBytes:   5 << 30,
 		Storage: StorageConfig{
 			Type: StorageTypePVC,
 		},
@@ -91,6 +94,14 @@ func Defaults() Config {
 // Load reads and validates all application settings from environment variables.
 func Load() (Config, error) {
 	cfg := Defaults()
+	var concurrencyErr error
+	cfg.RenderConcurrency, concurrencyErr = parsePositiveIntEnv(EnvRenderConcurrency, cfg.RenderConcurrency)
+	if concurrencyErr != nil {
+		return Config{}, concurrencyErr
+	}
+	if cfg.RenderConcurrency > 32 {
+		return Config{}, fmt.Errorf("RENDER_CONCURRENCY must not exceed 32")
+	}
 
 	if dataDir := os.Getenv(EnvDataDir); dataDir != "" {
 		cfg.Database = filepath.Join(dataDir, "kubereel.db")

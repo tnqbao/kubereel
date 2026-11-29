@@ -164,6 +164,11 @@ func runServer(ctx context.Context, cfg config.Config) (runErr error) {
 	defer func() { runErr = errors.Join(runErr, publications.Close()) }()
 	stopPublications := startBackgroundService(ctx, publications.Run)
 	defer stopPublications()
+	renderSvc := service.NewSceneRenders(service.NewProjects(repository.NewProjectRepository(db)), assetSvc, repository.NewRenderTasks(db), artifacts, publications, !cfg.Kubernetes.Enabled, cfg.ArtifactMaxBytes)
+	if !cfg.Kubernetes.Enabled {
+		stopRenders := startBackgroundService(ctx, func(ctx context.Context) { renderSvc.RunStandalone(ctx, cfg.RenderConcurrency) })
+		defer stopRenders()
+	}
 	providerSvc := service.NewProviderService(provider.NewManager())
 	workflowRepo := repository.NewWorkflowRepository(db)
 	workflowSvc := service.NewWorkflowService(workflowRepo, artifacts, providerSvc)
@@ -177,6 +182,7 @@ func runServer(ctx context.Context, cfg config.Config) (runErr error) {
 	router := newBaseEcho(db)
 	(controller.ProjectController{Service: service.NewProjects(repository.NewProjectRepository(db))}).Register(router, middleware.RequireAPIAuth(authSvc))
 	(controller.ProjectAssetController{Service: assetSvc, MaxBytes: cfg.ArtifactMaxBytes}).Register(router, middleware.RequireAPIAuth(authSvc))
+	(controller.SceneRenderController{Service: renderSvc}).Register(router, middleware.RequireAPIAuth(authSvc))
 	router.GET("/metrics", echo.WrapHandler(metrics.Handler()), middleware.RequireAPIAuth(authSvc))
 	webAuth := web.AuthController{Service: authSvc}
 	if operator != nil {

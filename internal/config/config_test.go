@@ -158,7 +158,7 @@ func clearConfigEnv(t *testing.T) {
 
 	for _, envName := range []string{
 		EnvDataDir,
-		EnvArtifactMaxBytes, EnvAssetQuotaBytes,
+		EnvArtifactMaxBytes, EnvAssetQuotaBytes, EnvRenderConcurrency,
 		EnvArtifactRetentionSeconds,
 		EnvExecutionMode,
 		EnvNamespace,
@@ -200,5 +200,32 @@ func TestAssetQuotaConfiguration(t *testing.T) {
 	cfg, err := Load()
 	if err != nil || cfg.AssetQuotaBytes != 1024 {
 		t.Fatalf("quota=%d err=%v", cfg.AssetQuotaBytes, err)
+	}
+}
+
+func TestRenderConcurrencyBounds(t *testing.T) {
+	for _, value := range []string{"0", "-1", "33", "invalid"} {
+		t.Run(value, func(t *testing.T) {
+			clearConfigEnv(t)
+			t.Setenv(EnvRenderConcurrency, value)
+			if _, err := Load(); err == nil {
+				t.Fatal("invalid concurrency accepted")
+			}
+		})
+	}
+	clearConfigEnv(t)
+	t.Setenv(EnvRenderConcurrency, "3")
+	cfg, err := Load()
+	if err != nil || cfg.RenderConcurrency != 3 {
+		t.Fatalf("concurrency=%d error=%v", cfg.RenderConcurrency, err)
+	}
+}
+
+func TestExplicitStandaloneMode(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(EnvExecutionMode, "standalone")
+	cfg, err := Load()
+	if err != nil || cfg.Kubernetes.Enabled || cfg.RenderConcurrency != 2 {
+		t.Fatalf("standalone configuration: %+v %v", cfg.Kubernetes, err)
 	}
 }

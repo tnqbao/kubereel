@@ -1,0 +1,336 @@
+openapi: 3.0.3
+info:
+  title: KubeReel Standalone Scene Rendering
+  version: 1.0.0
+  description: 'R08: inputs are owned scene asset IDs; optional output settings must
+    match the persisted revision. Each revision can be submitted once. Update the
+    scene to create a new revision before re-rendering. Standalone execution uses
+    a bounded in-process CPU pool. Kubernetes submission is unavailable until R09–R13.
+    Browser mutations require CSRF. No user retry/cancel endpoints are introduced
+    by R08.'
+servers:
+- url: /api/v1
+paths:
+  /projects/{id}/scenes/{scene}/render:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema: &id001
+        type: string
+        pattern: ^[a-f0-9]{32}$
+    - name: scene
+      in: path
+      required: true
+      schema: *id001
+    post:
+      summary: Enqueue one owned scene revision for standalone CPU rendering.
+      security:
+      - bearer: []
+      - session: []
+        csrf: []
+      responses:
+        '202':
+          description: Persisted task; Location identifies the task URL.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+          headers:
+            Location:
+              schema:
+                type: string
+        '400': &id002
+          description: Structured error response.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - error
+                - message
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+        '401': *id002
+        '403': *id002
+        '404': *id002
+        '409': *id002
+        '500': *id002
+        '503': *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - revision
+              properties:
+                revision:
+                  type: integer
+                  minimum: 1
+                render:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    operation:
+                      type: string
+                      enum:
+                      - render_mp4
+                    inputs:
+                      type: array
+                      maxItems: 32
+                      items: *id001
+                    audioInput: *id001
+                    subtitleInput: *id001
+                    preset:
+                      type: string
+                      enum:
+                      - fast
+                      - balanced
+                      - quality
+                    audioMode:
+                      type: string
+                      enum:
+                      - replace
+                      - mix
+                    audioVolume:
+                      type: number
+                      minimum: 0
+                      maximum: 2
+                    loopAudio:
+                      type: boolean
+                    overlay:
+                      type: object
+                      additionalProperties: false
+                      required:
+                      - input
+                      - x
+                      - y
+                      - width
+                      - height
+                      properties:
+                        input: *id001
+                        x:
+                          type: integer
+                          minimum: 0
+                          maximum: 3840
+                        y:
+                          type: integer
+                          minimum: 0
+                          maximum: 3840
+                        width:
+                          type: integer
+                          minimum: 0
+                          maximum: 3840
+                        height:
+                          type: integer
+                          minimum: 0
+                          maximum: 3840
+                    width:
+                      type: integer
+                    height:
+                      type: integer
+                    fps:
+                      type: integer
+                    aspectRatio:
+                      type: string
+                    startSeconds:
+                      type: number
+                    durationSeconds:
+                      type: number
+  /render-tasks:
+    get:
+      summary: List authenticated task metadata with keyset pagination.
+      security: &id003
+      - bearer: []
+      - session: []
+      responses:
+        '200':
+          description: Task page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Task'
+                  continue: *id001
+        '400': *id002
+        '401': *id002
+        '403': *id002
+        '404': *id002
+        '409': *id002
+        '500': *id002
+        '503': *id002
+      parameters:
+      - name: projectId
+        in: query
+        schema: *id001
+      - name: continue
+        in: query
+        schema: *id001
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+  /render-tasks/{task}:
+    parameters:
+    - name: task
+      in: path
+      required: true
+      schema: *id001
+    get:
+      summary: Read durable task state; internal storage paths and snapshots are private.
+      security: *id003
+      responses:
+        '200':
+          description: Task metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400': *id002
+        '401': *id002
+        '403': *id002
+        '404': *id002
+        '409': *id002
+        '500': *id002
+        '503': *id002
+  /render-tasks/{task}/output:
+    parameters:
+    - name: task
+      in: path
+      required: true
+      schema: *id001
+    get:
+      summary: Preview or download a completed owned MP4; supports Range and ETag.
+      security: *id003
+      responses:
+        '200':
+          description: Completed MP4.
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Requested MP4 byte range.
+        '304':
+          description: Unchanged ETag.
+        '416':
+          description: Unsatisfiable byte range.
+        '400': *id002
+        '401': *id002
+        '403': *id002
+        '404': *id002
+        '409': *id002
+        '500': *id002
+        '503': *id002
+    head:
+      summary: Read completed MP4 headers without a body.
+      security: *id003
+      responses:
+        '200':
+          description: Content-Length, Content-Type and ETag headers.
+        '400': *id002
+        '401': *id002
+        '403': *id002
+        '404': *id002
+        '409': *id002
+        '500': *id002
+        '503': *id002
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+    session:
+      type: apiKey
+      in: cookie
+      name: kubereel_session
+    csrf:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+  schemas:
+    Task:
+      type: object
+      required:
+      - id
+      - projectId
+      - sceneId
+      - revision
+      - executionMode
+      - state
+      - attempt
+      - createdAt
+      - updatedAt
+      - maxAttempts
+      properties:
+        id: *id001
+        projectId: *id001
+        sceneId: *id001
+        revision:
+          type: integer
+        executionMode:
+          type: string
+          enum:
+          - standalone
+          - kubernetes
+        state:
+          type: string
+          enum:
+          - DRAFT
+          - QUEUED
+          - SCHEDULED
+          - RUNNING
+          - UPLOADING
+          - COMPLETED
+          - FAILED
+          - CANCELLED
+          - RETRYING
+        maxAttempts:
+          type: integer
+          minimum: 1
+          maximum: 5
+        attempt:
+          type: object
+          description: Current immutable attempt identity, number, state, progress,
+            infrastructure identity and timestamps. The internal runner spec is omitted.
+        output:
+          type: object
+          description: 'Validated completed artifact metadata: sha256, sizeBytes and
+            media. Its storage key is omitted.'
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            transient:
+              type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
