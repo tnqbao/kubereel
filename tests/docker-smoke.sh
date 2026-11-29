@@ -34,6 +34,13 @@ docker run --rm --entrypoint /bin/sh "$image" -eu -c '
     kubereel render --input /data/composition.json --output /data/composed.mp4
     test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of csv=p=0 /data/composed.mp4)" = "h264,320,240"
 
+    source_size=$(wc -c < /data/source.mp4)
+    source_sha=$(sha256sum /data/source.mp4 | cut -d " " -f 1)
+    printf '\''{"version":1,"taskId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","attemptId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","request":{"operation":"render_mp4","inputs":["source.mp4"],"width":320,"height":240,"fps":24},"inputs":[{"key":"source.mp4","sizeBytes":%s,"sha256":"%s"}],"outputKey":"task-output.mp4"}\n'\'' "$source_size" "$source_sha" > /data/task.json
+    kubereel render --task /data/task.json > /data/result.json
+    test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 /data/task-output.mp4)" = h264
+    grep -Fq "$(sha256sum /data/task-output.mp4 | cut -d " " -f 1)" /data/result.json
+
     kubereel serve &
     server=$!
     trap '\''kill "$server" 2>/dev/null || true'\'' EXIT

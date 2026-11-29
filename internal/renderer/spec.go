@@ -2,11 +2,8 @@
 package renderer
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"math"
 	"path"
@@ -97,21 +94,9 @@ type Request struct {
 
 // DecodeRequest parses a strict JSON render request and validates all fields.
 func DecodeRequest(data []byte) (Request, error) {
-	if len(data) == 0 || len(data) > maxRequestBytes {
-		return Request{}, fmt.Errorf("%w: request must be between 1 and %d bytes", ErrInvalidRequest, maxRequestBytes)
-	}
-
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-
 	var req Request
-	if err := decoder.Decode(&req); err != nil {
-		return Request{}, fmt.Errorf("%w: decode JSON: %v", ErrInvalidRequest, err)
-	}
-
-	var trailing json.RawMessage
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		return Request{}, fmt.Errorf("%w: unexpected trailing JSON data", ErrInvalidRequest)
+	if err := decodeSpec(data, &req); err != nil {
+		return Request{}, err
 	}
 
 	if err := ValidateRequest(req); err != nil {

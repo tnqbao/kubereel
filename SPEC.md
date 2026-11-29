@@ -2,7 +2,7 @@
 
 - Version 3.0.0
 - Updated 2026-11-30
-- Status Rendering foundation, R05
+- Status Rendering foundation, R06
 - Baseline v0.1.3 at 8653331b8f6fcbd805841dea4e9d08668c31f49b
 
 ## 1. Product vision
@@ -220,7 +220,7 @@ These references establish existing architectural patterns. KubeReel combines Ku
 
 ## 17. Incremental roadmap
 
-R01–R05 are complete. Existing implementation is reusable groundwork. R06–R26 remain pending until their rendering-specific requirements and tests pass. Existing F-series commits preserve historical functionality and test results rather than completion evidence for the new roadmap.
+R01–R06 are complete. Existing implementation is reusable groundwork. R07–R26 remain pending until their rendering-specific requirements and tests pass. Existing F-series commits preserve historical functionality and test results rather than completion evidence for the new roadmap.
 
 | Task | Deliverable and completion gate | Current status |
 | --- | --- | --- |
@@ -229,7 +229,7 @@ R01–R05 are complete. Existing implementation is reusable groundwork. R06–R2
 | R03 | SQLite project/scene/asset-reference domain, revision/order constraints, migrations, repositories and authenticated management contracts | Complete |
 | R04 | Local streamed uploads for video/image/audio/subtitles, probe metadata, ownership, bounds, atomic publication and asset deletion rules | Complete |
 | R05 | Adapt existing FFmpeg/FFprobe for all MVP operations and CPU presets, validate media and add missing mixing/subtitle/overlay behavior | Complete |
-| R06 | Immutable task runner and dedicated CPU rendering container, local scratch, bounded execution, validated output, exit behavior and cleanup | Pending, partial CLI/image reuse |
+| R06 | Immutable task runner and dedicated CPU rendering container, local scratch, bounded execution, validated output, exit behavior and cleanup | Complete |
 | R07 | Durable SQLite task/attempt state machine, snapshots, publication crash recovery and transition tests | Pending |
 | R08 | Standalone CPU task execution with bounded concurrency and persisted results using uploaded media | Pending |
 | R09 | Adapt client-go bootstrap/in-cluster config for SQLite-owned rendering tasks, scoped clients and availability errors | Pending, client-go already present |

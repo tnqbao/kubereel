@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -61,9 +62,12 @@ func executeCommand(ctx context.Context, args []string, cfg config.Config) error
 
 	command := args[0]
 	if command != kubernetes.StageWorker && command != kubernetes.StageRender {
-		return fmt.Errorf("usage: kubereel serve | worker --input PATH --output PATH | render --input PATH --output PATH")
+		return fmt.Errorf("usage: kubereel serve | worker --input PATH --output PATH | render --task PATH | render --input PATH --output PATH")
 	}
 
+	if command == kubernetes.StageRender {
+		return runRenderCommand(ctx, args[1:], cfg)
+	}
 	inputPath, outputPath, err := parseTaskFlags(command, args[1:])
 	if err != nil {
 		return err
@@ -328,4 +332,44 @@ func newBaseEcho(db *sql.DB) *echo.Echo {
 
 	(controller.SystemController{DB: db}).Register(e)
 	return e
+}
+
+func runRenderCommand(ctx context.Context, args []string, cfg config.Config) error {
+	flags := flag.NewFlagSet("render", flag.ContinueOnError)
+	task := flags.String("task", "", "immutable rendering task specification")
+	input := flags.String("input", "", "local render request artifact")
+	output := flags.String("output", "", "local MP4 artifact")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 || (*task != "" && (*input != "" || *output != "")) {
+		return fmt.Errorf("render requires either --task or --input with --output")
+	}
+	if *task == "" && (*input == "" || *output == "") {
+		return fmt.Errorf("render requires either --task or --input with --output")
+	}
+	if *task == "" {
+		return runTask(ctx, kubernetes.StageRender, *input, *output, cfg)
+	}
+	return runRenderTask(ctx, cfg, *task)
+}
+
+func runRenderTask(ctx context.Context, cfg config.Config, filename string) (runErr error) {
+	artifacts, err := openArtifactStore(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer func() { runErr = errors.Join(runErr, artifacts.Close()) }()
+	key, err := artifacts.Key(filename)
+	if err != nil {
+		return fmt.Errorf("render task artifact: %w", err)
+	}
+	result, err := renderer.New().RunTaskFile(ctx, artifacts, key)
+	if err != nil {
+		return err
+	}
+	if err = json.NewEncoder(os.Stdout).Encode(result); err != nil {
+		return fmt.Errorf("write render task result: %w", err)
+	}
+	return nil
 }

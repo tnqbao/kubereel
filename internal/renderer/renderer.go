@@ -38,8 +38,10 @@ var disallowedFormats = []string{
 
 // Renderer runs controlled FFmpeg media operations inside an isolated scratch directory.
 type Renderer struct {
-	FFmpegPath  string
-	FFprobePath string
+	TempDir        string
+	OutputMaxBytes int64
+	FFmpegPath     string
+	FFprobePath    string
 }
 
 type probedMedia struct {
@@ -114,9 +116,12 @@ func (r *Renderer) Render(ctx context.Context, store storage.Store, req Request,
 		return err
 	}
 
+	if r.outputLimit() < 1024 || r.outputLimit() > 1<<30 {
+		return fmt.Errorf("invalid render output byte limit")
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
-	workDir, err := os.MkdirTemp("", "kubereel-render-*")
+	workDir, err := os.MkdirTemp(r.tempDir(), "kubereel-render-*")
 	if err != nil {
 		return fmt.Errorf("create render scratch directory: %w", err)
 	}
@@ -147,7 +152,7 @@ func (r *Renderer) Render(ctx context.Context, store storage.Store, req Request,
 	expectAudio := audioPath != "" || allHaveAudio(videoInputs)
 	outputPath := filepath.Join(workDir, "output.mp4")
 
-	args := buildFFmpegArgs(req, videoInputs, audioPath, outputPath, targetWidth, targetHeight)
+	args := buildFFmpegArgs(req, videoInputs, audioPath, outputPath, targetWidth, targetHeight, r.outputLimit())
 	if err := r.runCommandInDir(ctx, workDir, r.ffmpegBinary(), args, "ffmpeg render"); err != nil {
 		return err
 	}
@@ -288,7 +293,7 @@ func clampEvenDimension(value int) int {
 	return even
 }
 
-func buildFFmpegArgs(req Request, inputs []probedMedia, audioPath, outputPath string, width, height int) []string {
+func buildFFmpegArgs(req Request, inputs []probedMedia, audioPath, outputPath string, width, height int, maxBytes int64) []string {
 	args := []string{"-nostdin", "-y", "-v", "error", "-max_alloc", "67108864", "-filter_threads", "1", "-filter_complex_threads", "1"}
 	for index, item := range inputs {
 		if index == 0 && len(inputs) == 1 && req.StartSeconds > 0 {
@@ -320,7 +325,7 @@ func buildFFmpegArgs(req Request, inputs []probedMedia, audioPath, outputPath st
 		args = append(args, "-t", formatSeconds(req.DurationSeconds))
 	}
 	preset, crf := cpuPreset(req.Preset)
-	return append(args, "-c:v", "libx264", "-threads", "2", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-fs", "1073741824", "-f", "mp4", outputPath)
+	return append(args, "-c:v", "libx264", "-threads", "2", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-fs", strconv.FormatInt(maxBytes, 10), "-f", "mp4", outputPath)
 }
 
 func buildConcatFilterGraph(inputs []probedMedia, width, height, fps int, concatAudio bool) string {
@@ -387,7 +392,7 @@ func (r *Renderer) validateRenderedFile(
 		return fmt.Errorf("stat rendered MP4: %w", err)
 	}
 
-	if info.Size() >= 1<<30 {
+	if info.Size() >= r.outputLimit() {
 		return storage.ErrTooLarge
 	}
 	if err := validateMP4Reader(ctx, file, info.Size()); err != nil {
@@ -572,4 +577,18 @@ func matchesFPS(raw string, expected int) bool {
 	}
 	d, err := strconv.ParseFloat(den, 64)
 	return err == nil && d > 0 && math.Abs(n/d-float64(expected)) < 0.01
+}
+
+func (r *Renderer) tempDir() string {
+	if r == nil {
+		return ""
+	}
+	return r.TempDir
+}
+
+func (r *Renderer) outputLimit() int64 {
+	if r == nil || r.OutputMaxBytes == 0 {
+		return 1 << 30
+	}
+	return r.OutputMaxBytes
 }

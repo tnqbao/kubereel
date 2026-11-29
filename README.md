@@ -132,3 +132,5 @@ Use the [source Asset API](docs/project-asset-api.yaml) to POST raw file bytes t
 Defaults allow 1 GiB per source, 2 MiB per subtitle, two simultaneous uploads and a 5 GiB global source budget controlled by ASSET_QUOTA_BYTES. Current and historical scene references protect their sources from deletion. See [source storage and recovery](docs/source-assets.md) for supported formats, crash boundaries and preservation behavior.
 
 CPU rendering operations, presets, composition settings and limits are documented in [CPU rendering](docs/cpu-rendering.md). R05 adds background mixing, burned subtitles, logo overlays and still-image scenes to the existing renderer. Task submission and the production workspace remain on the roadmap.
+
+The [immutable render task runner](docs/render-task-runner.md) accepts `kubereel render --task PATH`, verifies source integrity, applies bounded CPU rendering and emits the published output digest. The same image contains the control plane and runner; distributed task transport remains pending R13.
