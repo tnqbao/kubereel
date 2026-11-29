@@ -1,3 +1,5 @@
+> Historical v0.1.0 release evidence for the pre-pivot product. Follow SPEC.md and the R-series migration for current rendering acceptance criteria.
+
 # KubeReel Release Guide (MVP `v0.1.0`)
 
 This document describes the release checklist, automated publishing pipeline, and MVP acceptance verification for KubeReel.

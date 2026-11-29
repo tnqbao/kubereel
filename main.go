@@ -117,12 +117,6 @@ func runTask(ctx context.Context, command, inputPath, outputPath string, cfg con
 		logger.InfoContext(ctx, "task finished", "outcome", outcome, "duration_seconds", time.Since(start).Seconds())
 	}()
 	if command == kubernetes.StageWorker {
-		ctx, recorder := observability.WithProviderRecorder(ctx)
-		defer func() {
-			if err := recorder.WriteTerminationSummary(); err != nil {
-				logger.WarnContext(ctx, "provider metrics could not be published")
-			}
-		}()
 		return executor.Execute(ctx, artifacts, inputKey, outputKey)
 	}
 
@@ -166,7 +160,7 @@ func runServer(ctx context.Context, cfg config.Config) (runErr error) {
 	webAuth := web.AuthController{Service: authSvc}
 	if operator != nil {
 		webAuth.HomePath = web.DashboardPath
-		registerClusterControllers(router, authSvc, workflowSvc, providerSvc, service.NewProviderManagement(operator.ProviderRepository), service.NewWorkflowDefinitions(operator.WorkflowDefinitions),
+		registerClusterControllers(router, authSvc, workflowSvc, providerSvc, service.NewWorkflowDefinitions(operator.WorkflowDefinitions),
 			service.NewExecutions(operator.ExecutionRepository, operator.WorkflowDefinitions),
 			service.NewArtifacts(operator.ExecutionRepository, artifacts), operator.Schedules)
 		stopOperator := startBackgroundController(ctx, operator)
@@ -191,7 +185,6 @@ func registerClusterControllers(
 	auth *service.AuthService,
 	workflows *service.WorkflowService,
 	providers *service.ProviderService,
-	management *service.ProviderManagement,
 	definitions *service.WorkflowDefinitions,
 	executions *service.Executions,
 	artifacts *service.Artifacts,
@@ -201,7 +194,6 @@ func registerClusterControllers(
 		Auth:                auth,
 		Workflows:           workflows,
 		Providers:           providers,
-		ProviderManagement:  management,
 		WorkflowDefinitions: definitions,
 		Executions:          executions,
 		Artifacts:           artifacts,

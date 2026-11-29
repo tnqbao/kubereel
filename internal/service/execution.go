@@ -15,7 +15,6 @@ import (
 )
 
 var ErrExecutionsUnavailable = errors.New("executions unavailable")
-var ErrPaidExecutionApproval = errors.New("allowPaid must be true for runs that reference external providers")
 
 const retrySource = "kubereel.io/retry-source"
 
@@ -57,7 +56,6 @@ type ExecutionPage struct {
 type ExecutionOptions struct {
 	Inputs             map[string]any `json:"inputs,omitempty"`
 	MaxConcurrentSteps int64          `json:"maxConcurrentSteps,omitempty"`
-	AllowPaid          bool           `json:"allowPaid,omitempty"`
 }
 
 func (s *Executions) Create(ctx context.Context, id string, opts ExecutionOptions) (Execution, error) {
@@ -96,7 +94,7 @@ func executionSpec(definition *unstructured.Unstructured, opts ExecutionOptions)
 	if opts.MaxConcurrentSteps < 0 || opts.MaxConcurrentSteps > 100 {
 		return nil, fmt.Errorf("%w: maxConcurrentSteps must be between 1 and 100 when set", workflow.ErrInvalid)
 	}
-	if err := checkPaidExecution(snapshot, opts.AllowPaid); err != nil {
+	if err := validateLocalExecution(snapshot); err != nil {
 		return nil, err
 	}
 	spec := map[string]any{"workflowRef": definition.GetName(), "workflowSnapshot": snapshot}
@@ -165,7 +163,7 @@ func (s *Executions) requestCancel(ctx context.Context, id string) (Execution, e
 	return executionView(updated), nil
 }
 
-func (s *Executions) Retry(ctx context.Context, id string, allowPaid bool) (Execution, error) {
+func (s *Executions) Retry(ctx context.Context, id string) (Execution, error) {
 	run, err := s.lookup(ctx, id)
 	if err != nil {
 		return Execution{}, err
@@ -182,7 +180,7 @@ func (s *Executions) Retry(ctx context.Context, id string, allowPaid bool) (Exec
 	if err != nil {
 		return Execution{}, err
 	}
-	if err := checkPaidExecution(snapshot, allowPaid); err != nil {
+	if err := validateLocalExecution(snapshot); err != nil {
 		return Execution{}, err
 	}
 	active, err := s.repo.HasActiveJobs(ctx, run)

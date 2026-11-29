@@ -1,25 +1,14 @@
 import { useState } from 'react'
-import {
-  Download,
-  FilePlus2,
-  GitFork,
-  Play,
-  Plus,
-  Trash2,
-} from 'lucide-react'
+import { Download, FilePlus2, GitFork, Play, Plus, Trash2 } from 'lucide-react'
 import { idPath, request, useResource } from './api'
 import { executionBody } from './data'
 import type { Input, Run, Workflow } from './types'
 import { ActionForm, Alert, Empty, Loading, Modal } from './ui'
 import { WorkflowEditor } from './workflowEditor'
 
-type Dialog =
-  | { kind: 'run' | 'delete'; item: Workflow }
-  | { kind: 'import' }
+type Dialog = { kind: 'run' | 'delete'; item: Workflow } | { kind: 'import' }
 
-type EditorState =
-  | { kind: 'new' }
-  | { kind: 'edit'; item: Workflow }
+type EditorState = { kind: 'new' } | { kind: 'edit'; item: Workflow }
 
 export function Workflows() {
   const data = useResource<Workflow[]>('/workflows', true)
@@ -34,7 +23,11 @@ export function Workflows() {
   if (editor) {
     return (
       <WorkflowEditor
-        key={editor.kind === 'edit' ? `${editor.item.id}:${editor.item.resourceVersion}` : 'new'}
+        key={
+          editor.kind === 'edit'
+            ? `${editor.item.id}:${editor.item.resourceVersion}`
+            : 'new'
+        }
         item={editor.kind === 'edit' ? editor.item : undefined}
         onCancel={() => setEditor(undefined)}
         onSaved={() => {
@@ -237,9 +230,6 @@ function LaunchWorkflow({
   item: Workflow
   close: () => void
 }) {
-  const external = item.spec.steps.some(
-    (step) => step.providerRef && step.providerRef !== 'mock',
-  )
   const needsPrompt = item.spec.steps.some((step) =>
     ['llm', 'image', 'video'].includes(step.type),
   )
@@ -257,11 +247,7 @@ function LaunchWorkflow({
             '/workflows/' + idPath(item.id) + '/runs',
             {
               method: 'POST',
-              body: executionBody(
-                inputs,
-                fields,
-                external && fields.has('allow-paid'),
-              ),
+              body: executionBody(inputs, fields),
             },
           )
           close()
@@ -295,15 +281,7 @@ function LaunchWorkflow({
             )}
           </label>
         ))}
-        {external && (
-          <label className="check">
-            <input name="allow-paid" type="checkbox" required /> Approve
-            external provider charges for this execution
-          </label>
-        )}
-        {!inputs.length && !external && (
-          <p>This workflow has no declared inputs.</p>
-        )}
+        {!inputs.length && <p>This workflow has no declared inputs.</p>}
       </ActionForm>
     </Modal>
   )

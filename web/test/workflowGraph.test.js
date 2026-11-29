@@ -29,8 +29,8 @@ test('default workflow spec and step type transitions preserve CRD rules', () =>
     {
       name: 'clip',
       type: 'video',
-      providerRef: 'fal-main',
-      model: 'fal-ai/wan-t2v',
+      providerRef: 'retired-provider',
+      model: 'retired-model',
       dependsOn: ['script'],
       timeoutSeconds: 120,
     },
@@ -157,7 +157,7 @@ test('validation catches invalid IDs, cycles, FFmpeg constraints, and patch null
         providerRef: 'mock',
         ffmpeg: { operation: 'resize', width: 8, height: 8 },
       },
-      { name: 'llm-step', type: 'llm', model: 'gemini-4-hydrogen' },
+      { name: 'llm-step', type: 'llm', model: 'retired-model' },
     ],
     outputs: [{ name: 'out', from: 'missing-step' }],
   }

@@ -2,7 +2,7 @@
 
 - Version 3.0.0
 - Updated 2026-11-30
-- Status Architecture migration, R01
+- Status Architecture migration, R02
 - Baseline v0.1.3 at 8653331b8f6fcbd805841dea4e9d08668c31f49b
 
 ## 1. Product vision
@@ -220,12 +220,12 @@ These references establish existing architectural patterns. KubeReel combines Ku
 
 ## 17. Incremental roadmap
 
-Only R01 is completed by this specification change. Existing implementation is reusable groundwork. R02–R26 remain pending until their rendering-specific requirements and tests pass. Existing F-series commits preserve historical functionality and test results rather than completion evidence for the new roadmap.
+R01 and R02 are complete. Existing implementation is reusable groundwork. R03–R26 remain pending until their rendering-specific requirements and tests pass. Existing F-series commits preserve historical functionality and test results rather than completion evidence for the new roadmap.
 
-| Task | Deliverable and completion gate | Status at R01 |
+| Task | Deliverable and completion gate | Current status |
 | --- | --- | --- |
 | R01 | Audit repository/history, push baseline backup, update SPEC, README, AGENTS and migration assessment | Complete |
-| R02 | Retire external generation/provider runtime, UI, contracts, config and exclusive dependencies/tests, preserve reusable infrastructure and user data, keep build/tests working | Pending |
+| R02 | Retire external generation/provider runtime, UI, contracts, config and exclusive dependencies/tests, preserve reusable infrastructure and user data, keep build/tests working | Complete |
 | R03 | SQLite project/scene/asset-reference domain, revision/order constraints, migrations, repositories and authenticated management contracts | Pending |
 | R04 | Local streamed uploads for video/image/audio/subtitles, probe metadata, ownership, bounds, atomic publication and asset deletion rules | Pending |
 | R05 | Adapt existing FFmpeg/FFprobe for all MVP operations and CPU presets, validate media and add missing mixing/subtitle/overlay behavior | Pending, partial renderer reuse |
@@ -251,7 +251,7 @@ Only R01 is completed by this specification change. Existing implementation is r
 | R25 | Node-loss recovery, restart persistence, dynamic expansion, late-result rejection and no duplicate published outputs | Pending, real cluster scenarios required |
 | R26 | Comparable measured throughput/recovery/transfer benchmarks and documented limits | Pending, measured workloads required |
 
-R06 may initially exercise the runner against local storage. R10–R12 validate scheduling and orchestration incrementally. R13 completes the cross-node worker transport and is a prerequisite for claiming distributed rendering without shared storage. Reuse existing tests where they validate the new contract and add focused regression tests for changed behavior. Every task remains independently buildable. Follow the one-task-per-request rule, validate, commit and push before stopping.
+R06 may initially exercise the runner against local storage. R10–R12 validate scheduling and orchestration incrementally. R13 completes the cross-node worker transport and is a prerequisite for claiming distributed rendering without shared storage. Reuse existing tests where they validate the new contract and add focused regression tests for changed behavior. Every task remains independently buildable. Validate, commit and push each task separately. Continue the sequence when explicitly authorized by the user.
 
 ## 18. MVP acceptance and performance evidence
 

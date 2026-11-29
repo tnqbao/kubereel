@@ -70,16 +70,6 @@ class ChartTest(unittest.TestCase):
         workflow = docs["videoworkflows.kubereel.io"]["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]
         self.assertEqual(snapshot, workflow)
 
-    def test_video_provider_crd(self):
-        crd = render("--include-crds")["videoproviders.kubereel.io"]
-        self.assertEqual(crd["spec"]["scope"], "Namespaced")
-        version = crd["spec"]["versions"][0]
-        self.assertEqual(version["name"], "v1alpha1")
-        self.assertTrue(version["served"] and version["storage"])
-        spec = version["schema"]["openAPIV3Schema"]["properties"]["spec"]
-        self.assertEqual(set(spec["properties"]), {"type", "enabled", "capabilities", "models", "baseURL", "secretRef", "maxConcurrent", "timeoutSeconds"})
-        self.assertEqual(set(spec["properties"]["secretRef"]["required"]), {"name", "key"})
-
     def test_defaults(self):
         docs = render()
         self.assertEqual(set(docs), {"Deployment", "Service", "PersistentVolumeClaim", "ServiceAccount", "Role", "RoleBinding"})
@@ -101,7 +91,7 @@ class ChartTest(unittest.TestCase):
         self.assertEqual(env["PVC_NAME"], docs["PersistentVolumeClaim"]["metadata"]["name"])
         self.assertEqual(env["INSTANCE_NAME"], "test")
         self.assertEqual(docs["Role"]["rules"][0]["verbs"], ["get", "list", "watch", "create", "delete"])
-        self.assertIn({"apiGroups": ["kubereel.io"], "resources": ["videoruns", "videoproviders"], "verbs": ["get", "list", "watch"]}, docs["Role"]["rules"])
+        self.assertIn({"apiGroups": ["kubereel.io"], "resources": ["videoruns"], "verbs": ["get", "list", "watch"]}, docs["Role"]["rules"])
         self.assertIn({"apiGroups": ["kubereel.io"], "resources": ["videoworkflows"], "verbs": ["get", "list", "create", "update", "delete"]}, docs["Role"]["rules"])
         self.assertIn({"apiGroups": ["kubereel.io"], "resources": ["videoruns"], "verbs": ["create", "update"]}, docs["Role"]["rules"])
         self.assertIn({"apiGroups": [""], "resources": ["pods/log"], "verbs": ["get"]}, docs["Role"]["rules"])
@@ -297,7 +287,7 @@ class ChartTest(unittest.TestCase):
             self.assertIn("kubereel-chart/templates/NOTES.txt", names)
             self.assertIn("kubereel-chart/crds/kubereel.io_videoworkflows.yaml", names)
             self.assertIn("kubereel-chart/crds/kubereel.io_videoruns.yaml", names)
-            self.assertIn("kubereel-chart/crds/kubereel.io_videoproviders.yaml", names)
+            self.assertNotIn("kubereel-chart/crds/kubereel.io_videoproviders.yaml", names)
             self.assertFalse(any("/tests/" in entry for entry in names))
 
 

@@ -38,13 +38,12 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
-import { errorMessage, idPath, request, useResource } from './api'
+import { errorMessage, idPath, request } from './api'
 import type {
   AspectRatio,
   FFmpegOperation,
   Input,
   InputType,
-  Provider,
   StepType,
   Workflow,
   WorkflowOutput,
@@ -63,7 +62,6 @@ import {
   disconnectDependency,
   FFMPEG_OPERATIONS,
   INPUT_TYPES,
-  isProviderStepType,
   normalizeWorkflowSpec,
   parseWorkflowSpecJSON,
   removeStep,
@@ -86,20 +84,20 @@ const stepMeta: Record<
     icon: LogIn,
   },
   llm: {
-    label: 'LLM',
-    hint: 'Script & prompt generation',
+    label: 'Script fixture',
+    hint: 'Local synthetic script fixture',
     tone: 'violet',
     icon: Sparkles,
   },
   image: {
     label: 'Image',
-    hint: 'Reference & scene images',
+    hint: 'Local synthetic image fixture',
     tone: 'blue',
     icon: ImageIcon,
   },
   video: {
     label: 'Video',
-    hint: 'AI video clip generation',
+    hint: 'Local synthetic clip fixture',
     tone: 'amber',
     icon: Film,
   },
@@ -115,12 +113,6 @@ const stepMeta: Record<
     tone: 'rose',
     icon: LogOut,
   },
-}
-
-const capabilityByStep: Partial<Record<StepType, string>> = {
-  llm: 'text',
-  image: 'image',
-  video: 'video',
 }
 
 type StepNodeData = {
@@ -225,7 +217,6 @@ function WorkflowEditorInner({
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
 
-  const providersData = useResource<Provider[]>('/providers', true)
   const { screenToFlowPosition, fitView } = useReactFlow()
 
   const outputSources = useMemo(
@@ -276,7 +267,10 @@ function WorkflowEditorInner({
   )
 
   useEffect(() => {
-    if (selectedStepName && !spec.steps.some((s) => s.name === selectedStepName)) {
+    if (
+      selectedStepName &&
+      !spec.steps.some((s) => s.name === selectedStepName)
+    ) {
       setSelectedStepName(spec.steps[0]?.name)
     }
   }, [spec.steps, selectedStepName])
@@ -408,7 +402,9 @@ function WorkflowEditorInner({
     }
   }
 
-  const updateSelectedStep = (updater: (current: WorkflowStep) => WorkflowStep) => {
+  const updateSelectedStep = (
+    updater: (current: WorkflowStep) => WorkflowStep,
+  ) => {
     if (!selectedStepName) return
     setError('')
     setNotice('')
@@ -541,9 +537,7 @@ function WorkflowEditorInner({
           >
             <CheckCircle2 size={15} />
             Validate
-            {validationIssues.length > 0
-              ? ` (${validationIssues.length})`
-              : ''}
+            {validationIssues.length > 0 ? ` (${validationIssues.length})` : ''}
           </button>
 
           <button
@@ -628,12 +622,11 @@ function WorkflowEditorInner({
             </div>
           </aside>
 
-          <section className="panel wf-canvas-panel" aria-label="Workflow DAG canvas">
-            <div
-              className="wf-canvas"
-              onDragOver={onDragOver}
-              onDrop={onDrop}
-            >
+          <section
+            className="panel wf-canvas-panel"
+            aria-label="Workflow DAG canvas"
+          >
+            <div className="wf-canvas" onDragOver={onDragOver} onDrop={onDrop}>
               <ReactFlow
                 nodes={nodes}
                 edges={edges}
@@ -681,7 +674,10 @@ function WorkflowEditorInner({
             </div>
           </section>
 
-          <aside className="panel wf-inspector" aria-label="Configuration inspector">
+          <aside
+            className="panel wf-inspector"
+            aria-label="Configuration inspector"
+          >
             <div className="wf-inspector-tabs" role="tablist">
               <button
                 type="button"
@@ -711,7 +707,6 @@ function WorkflowEditorInner({
                     step={selectedStep}
                     allSteps={spec.steps}
                     outputs={spec.outputs ?? []}
-                    providers={providersData.value ?? []}
                     onRename={(nextName) => {
                       const res = renameStep(
                         spec,
@@ -810,7 +805,6 @@ function NodeInspector({
   step,
   allSteps,
   outputs,
-  providers,
   onRename,
   onChange,
   onToggleDependency,
@@ -820,7 +814,6 @@ function NodeInspector({
   step: WorkflowStep
   allSteps: WorkflowStep[]
   outputs: WorkflowOutput[]
-  providers: Provider[]
   onRename: (nextName: string) => void
   onChange: (updater: (current: WorkflowStep) => WorkflowStep) => void
   onToggleDependency: (depName: string, checked: boolean) => void
@@ -829,21 +822,10 @@ function NodeInspector({
 }) {
   const [nameDraft, setNameDraft] = useState(step.name)
 
-  const requiredCap = capabilityByStep[step.type]
-  const providerOptions = useMemo(() => {
-    const ids = new Set<string>(['mock'])
-    for (const provider of providers) {
-      if (!requiredCap || provider.capabilities.includes(requiredCap)) {
-        ids.add(provider.id)
-      }
-    }
-    if (step.providerRef) ids.add(step.providerRef)
-    return Array.from(ids)
-  }, [providers, requiredCap, step.providerRef])
-
-  const selectedProvider = providers.find((p) => p.id === step.providerRef)
   const isPublishedOutput = outputs.some((out) => out.from === step.name)
-  const otherSteps = allSteps.filter((candidate) => candidate.name !== step.name)
+  const otherSteps = allSteps.filter(
+    (candidate) => candidate.name !== step.name,
+  )
 
   return (
     <div className="stack">
@@ -899,58 +881,6 @@ function NodeInspector({
         </select>
       </label>
 
-      {isProviderStepType(step.type) && (
-        <>
-          <label>
-            Provider
-            <select
-              value={step.providerRef ?? 'mock'}
-              onChange={(event) =>
-                onChange((current) => ({
-                  ...current,
-                  providerRef: event.target.value || undefined,
-                  ...(event.target.value ? {} : { model: undefined }),
-                }))
-              }
-            >
-              {providerOptions.map((id) => (
-                <option key={id} value={id}>
-                  {id}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label>
-            Model <small>(optional)</small>
-            <input
-              list={`models-${step.name}`}
-              placeholder={
-                step.providerRef === 'mock'
-                  ? 'Built-in mock generator'
-                  : 'e.g. fal-ai/flux/dev'
-              }
-              value={step.model ?? ''}
-              disabled={!step.providerRef}
-              maxLength={253}
-              onChange={(event) =>
-                onChange((current) => ({
-                  ...current,
-                  model: event.target.value || undefined,
-                }))
-              }
-            />
-            {selectedProvider?.models?.length ? (
-              <datalist id={`models-${step.name}`}>
-                {selectedProvider.models.map((modelId) => (
-                  <option key={modelId} value={modelId} />
-                ))}
-              </datalist>
-            ) : null}
-          </label>
-        </>
-      )}
-
       {step.type === 'ffmpeg' && (
         <FFmpegInspectorFields
           ffmpeg={
@@ -976,8 +906,7 @@ function NodeInspector({
           <span>Upstream dependencies (dependsOn)</span>
           <div className="wf-dep-list">
             {otherSteps.map((candidate) => {
-              const checked =
-                step.dependsOn?.includes(candidate.name) ?? false
+              const checked = step.dependsOn?.includes(candidate.name) ?? false
               return (
                 <label className="check" key={candidate.name}>
                   <input
@@ -1255,7 +1184,8 @@ function FFmpegInspectorFields({
       )}
 
       <label>
-        Explicit media inputs <small>(comma separated, optional if wired)</small>
+        Explicit media inputs{' '}
+        <small>(comma separated, optional if wired)</small>
         <input
           placeholder="Defaults to connected upstream video steps"
           value={(ffmpeg.inputs ?? []).join(', ')}
@@ -1399,8 +1329,7 @@ function WorkflowIOInspector({
             className="button secondary"
             disabled={spec.steps.length === 0}
             onClick={() => {
-              const fallbackStep =
-                spec.steps[spec.steps.length - 1]?.name ?? ''
+              const fallbackStep = spec.steps[spec.steps.length - 1]?.name ?? ''
               onChange({
                 ...spec,
                 outputs: [

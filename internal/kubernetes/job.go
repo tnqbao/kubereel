@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/tnqbao/kubereel/internal/config"
-	"github.com/tnqbao/kubereel/internal/executor"
 	"github.com/tnqbao/kubereel/internal/storage"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -34,12 +33,6 @@ var (
 	secretNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
 	secretKeyPattern  = regexp.MustCompile(`^[-._a-zA-Z0-9]+$`)
 )
-
-// SecretKeyRef identifies a key inside a namespace-local Kubernetes Secret without exposing its value.
-type SecretKeyRef struct {
-	Name string
-	Key  string
-}
 
 // S3SecretRefs identifies static S3 credentials stored in a Kubernetes Secret when workload identity is unavailable.
 type S3SecretRefs struct {
@@ -69,9 +62,6 @@ type JobConfig struct {
 	PullPolicy              corev1.PullPolicy
 	TTLSecondsAfterFinished *int32
 	Artifacts               *ArtifactConfig
-	ProviderName            string
-	ProviderSecret          *SecretKeyRef
-	ProviderTimeoutSeconds  int64
 }
 
 // ArtifactConfig propagates storage bounds to worker and render Jobs.
@@ -112,15 +102,6 @@ func jobWithPaths(workflowID, stage, inputPath, outputPath string, cfg JobConfig
 		},
 	}
 
-	if normalizedCfg.ProviderName != "" {
-		job.Labels["kubereel.io/provider"] = normalizedCfg.ProviderName
-	}
-
-	if normalizedCfg.ProviderTimeoutSeconds > 0 {
-		timeout := normalizedCfg.ProviderTimeoutSeconds
-		job.Spec.ActiveDeadlineSeconds = &timeout
-	}
-
 	return job, nil
 }
 
@@ -159,10 +140,6 @@ func validateAndNormalizeJobConfig(workflowID, stage string, cfg JobConfig) (Job
 		return JobConfig{}, 0, fmt.Errorf("invalid artifact configuration")
 	}
 
-	if !isValidProviderBinding(cfg) {
-		return JobConfig{}, 0, fmt.Errorf("invalid provider job configuration")
-	}
-
 	ttlSeconds := defaultJobTTLSeconds
 	if cfg.TTLSecondsAfterFinished != nil {
 		ttlSeconds = *cfg.TTLSecondsAfterFinished
@@ -192,28 +169,6 @@ func isValidArtifactConfig(cfg *ArtifactConfig) bool {
 		cfg.MaxBytes <= config.MaxArtifactBytesLimit &&
 		cfg.RetentionSeconds >= 0 &&
 		cfg.RetentionSeconds <= maxValidRetention
-}
-
-func isValidProviderBinding(cfg JobConfig) bool {
-	if cfg.ProviderName != "" && (len(cfg.ProviderName) > 63 || !dnsLabelPattern.MatchString(cfg.ProviderName)) {
-		return false
-	}
-
-	if cfg.ProviderTimeoutSeconds < 0 || cfg.ProviderTimeoutSeconds > 86400 {
-		return false
-	}
-
-	if cfg.ProviderSecret == nil {
-		return true
-	}
-
-	name := cfg.ProviderSecret.Name
-	key := cfg.ProviderSecret.Key
-	if len(name) == 0 || len(name) > 253 || !secretNamePattern.MatchString(name) {
-		return false
-	}
-
-	return len(key) > 0 && len(key) <= 253 && secretKeyPattern.MatchString(key)
 }
 
 func validateJobStorageBinding(claim string, s3Cfg *S3JobConfig) (*S3JobConfig, error) {
@@ -356,10 +311,6 @@ func buildJobContainer(stage, inputPath, outputPath string, cfg JobConfig) corev
 
 	if cfg.S3 != nil {
 		container.Env = appendS3JobEnv(container.Env, cfg.S3)
-	}
-
-	if cfg.ProviderSecret != nil {
-		container.Env = append(container.Env, secretEnvVar(executor.EnvProviderAPIKey, cfg.ProviderSecret.Name, cfg.ProviderSecret.Key))
 	}
 
 	return container

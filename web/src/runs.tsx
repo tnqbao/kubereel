@@ -270,10 +270,10 @@ function RunDetails({ id }: { id: string }) {
         <Modal title="Retry execution" close={() => setRetryOpen(false)}>
           <ActionForm
             label="Retry execution"
-            submit={async (fields) => {
+            submit={async () => {
               const retried = await request<Run>(path + '/retry', {
                 method: 'POST',
-                body: { allowPaid: fields.has('allow-paid') },
+                body: {},
               })
               setRetryOpen(false)
               location.hash = '#/executions/' + idPath(retried.id)
@@ -283,10 +283,6 @@ function RunDetails({ id }: { id: string }) {
               Start a new execution using the original workflow definition and
               inputs.
             </p>
-            <label className="check">
-              <input name="allow-paid" type="checkbox" /> Approve charges if
-              this execution uses external providers
-            </label>
           </ActionForm>
         </Modal>
       )}

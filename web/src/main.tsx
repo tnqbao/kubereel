@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Activity,
-  Boxes,
   CircleCheck,
   CircleX,
   Clapperboard,
@@ -12,27 +11,19 @@ import {
   LogOut,
   Play,
   Settings as SettingsIcon,
-  Sparkles,
   Workflow as WorkflowIcon,
 } from 'lucide-react'
 import { errorMessage, request, setSessionToken, useResource } from './api'
 import { overviewCounts } from './data'
 import { MediaLibrary } from './media'
-import { Providers } from './providers'
 import { Executions, orderedRuns, RunTable } from './runs'
 import { Settings } from './settings'
-import { Studio } from './studio'
 import type { Artifact, Run, User, Workflow } from './types'
 import { Alert, Loading } from './ui'
 import { Workflows } from './workflows'
 import './style.css'
 
 const pages = {
-  studio: {
-    label: 'Create Video',
-    icon: Sparkles,
-    help: 'Connect an API key, describe your idea, attach references, and generate MP4 video in one click.',
-  },
   media: {
     label: 'Media Library',
     icon: Images,
@@ -42,11 +33,6 @@ const pages = {
     label: 'Executions',
     icon: Activity,
     help: 'Inspect run status, steps, logs and outputs.',
-  },
-  providers: {
-    label: 'API Keys',
-    icon: Boxes,
-    help: 'Manage Gemini, fal.ai and Mock provider keys, models and limits.',
   },
   workflows: {
     label: 'Workflows',
@@ -70,7 +56,7 @@ function readRoute() {
   const [target, selected] = location.hash.replace(/^#\/?/, '').split('/')
   const page: Page = Object.hasOwn(pages, target)
     ? (target as Page)
-    : 'studio'
+    : 'overview'
   let id: string | undefined
   try {
     id =
@@ -101,7 +87,7 @@ function App() {
   return (
     <div className="shell">
       <aside className="sidebar">
-        <a className="brand" href="#/studio">
+        <a className="brand" href="#/workflows">
           <span className="brand-mark">
             <Clapperboard size={21} />
           </span>
@@ -163,7 +149,7 @@ function App() {
               <p>{page.help}</p>
             </div>
             {route.page === 'overview' && session.value && (
-              <a className="button primary" href="#/studio">
+              <a className="button primary" href="#/workflows">
                 <Play size={16} /> Create video
               </a>
             )}
@@ -173,13 +159,14 @@ function App() {
             !session.error && <Loading />
           ) : (
             <>
-              {route.page === 'studio' && <Studio />}
               {route.page === 'overview' && <Overview />}
               {route.page === 'workflows' && <Workflows />}
               {route.page === 'executions' && <Executions id={route.id} />}
-              {route.page === 'providers' && <Providers />}
               {route.page === 'media' && (
-                <MediaLibrary key={route.id ?? ''} initialQuery={route.id ?? ''} />
+                <MediaLibrary
+                  key={route.id ?? ''}
+                  initialQuery={route.id ?? ''}
+                />
               )}
               {route.page === 'settings' && <Settings user={session.value} />}
             </>

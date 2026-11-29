@@ -12,15 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tnqbao/kubereel/internal/executor"
 	"github.com/tnqbao/kubereel/internal/mock"
 	"github.com/tnqbao/kubereel/internal/renderer"
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/dynamic/fake"
 )
 
 func mockRun(names ...string) *unstructured.Unstructured {
@@ -641,295 +638,33 @@ func TestStepExecutorEndToEndMockWorkflowDAG(t *testing.T) {
 	}
 }
 
-func TestStepExecutorGeminiProviderSecretLimitAndUncertainOutcome(t *testing.T) {
+func TestRetiredExternalStepCannotCreateJob(t *testing.T) {
+	run := mockRun("image")
+	steps, _, _ := unstructured.NestedSlice(run.Object, "spec", "workflowSnapshot", "steps")
+	steps[0].(map[string]interface{})["providerRef"] = "retired-remote"
+	if err := unstructured.SetNestedSlice(run.Object, steps, "spec", "workflowSnapshot", "steps"); err != nil {
+		t.Fatal(err)
+	}
+	controller, jobs := testStepController(t, run, 1)
 	ctx := context.Background()
-	steps := []interface{}{
-		map[string]interface{}{
-			"name":        "first-idea",
-			"type":        "llm",
-			"providerRef": "gemini-main",
-		},
-		map[string]interface{}{
-			"name":        "second-idea",
-			"type":        "llm",
-			"providerRef": "gemini-main",
-			"retry":       map[string]interface{}{"maxAttempts": int64(3)},
-		},
-	}
-	run := testVideoRun(steps)
-	run.SetUID(types.UID("11112222-3333-4444-5555-666677778888"))
-	run.Object["spec"].(map[string]interface{})["inputs"] = map[string]interface{}{
-		"prompt": map[string]interface{}{"stringValue": "Write a sci-fi teaser script"},
-	}
-
-	vp := &unstructured.Unstructured{Object: map[string]interface{}{
-		"apiVersion": "kubereel.io/v1alpha1",
-		"kind":       "VideoProvider",
-		"metadata":   map[string]interface{}{"name": "gemini-main", "namespace": "test"},
-		"spec": map[string]interface{}{
-			"type":           "gemini",
-			"capabilities":   []interface{}{"text"},
-			"models":         []interface{}{"gemini-4-hydrogen"},
-			"secretRef":      map[string]interface{}{"name": "gemini-creds", "key": "api-key"},
-			"maxConcurrent":  int64(1),
-			"timeoutSeconds": int64(45),
-		},
-	}}
-
-	dynClient := fake.NewSimpleDynamicClient(runtime.NewScheme(), run, vp)
-	controller, jobs := testStepController(t, run, 4)
-	controller.Runs = dynClient.Resource(VideoRunResource()).Namespace("test")
-	controller.Executor.Runs = controller.Runs
-	controller.Executor.Providers = dynClient.Resource(VideoProviderResource()).Namespace("test")
-
-	reconcileTimes(t, controller, 4)
-	if len(jobs.jobs) != 1 {
-		t.Fatalf("Jobs = %d, want 1 due to VideoProvider maxConcurrent=1", len(jobs.jobs))
-	}
-
-	var firstJob *batchv1.Job
-	for _, firstJob = range jobs.jobs {
-	}
-	if firstJob.Labels["kubereel.io/provider"] != "gemini-main" || *firstJob.Spec.ActiveDeadlineSeconds != 45 {
-		t.Fatalf("unexpected Gemini Job spec: %+v", firstJob)
-	}
-
-	env := firstJob.Spec.Template.Spec.Containers[0].Env
-	if len(env) != 1 || env[0].Name != executor.EnvProviderAPIKey || env[0].ValueFrom == nil ||
-		env[0].ValueFrom.SecretKeyRef.Name != "gemini-creds" || env[0].ValueFrom.SecretKeyRef.Key != "api-key" {
-		t.Fatalf("expected SecretKeyRef env injection, got %+v", env)
-	}
-
-	firstID := firstJob.Labels["kubereel.io/workflow"]
-	firstDir := filepath.ToSlash(filepath.Join("workflows", firstID))
-	scriptPayload := `{"prompt":"Write a sci-fi teaser script","script":"Scene 1: Orbit","scenes":["Scene 1: Orbit"]}`
-	if err := controller.Executor.Artifacts.Put(ctx, firstDir+"/script.json", bytes.NewReader([]byte(scriptPayload))); err != nil {
+	if err := controller.Reconcile(ctx, "sample"); err != nil {
 		t.Fatal(err)
 	}
-	jobs.finish(firstID, StageWorker, batchv1.JobComplete)
-
-	reconcileTimes(t, controller, 3)
-	if len(jobs.jobs) != 2 {
-		t.Fatalf("Jobs = %d, want 2 after first Gemini step completed", len(jobs.jobs))
-	}
-
-	var secondJob *batchv1.Job
-	for _, candidate := range jobs.jobs {
-		if candidate.Name != firstJob.Name {
-			secondJob = candidate
-		}
-	}
-	secondID := secondJob.Labels["kubereel.io/workflow"]
-	secondDir := filepath.ToSlash(filepath.Join("workflows", secondID))
-	if err := controller.Executor.Artifacts.Put(ctx, secondDir+"/"+executor.UncertainOutcomeFile, bytes.NewReader([]byte(`{"reason":"uncertain"}`))); err != nil {
+	if err := controller.Reconcile(ctx, "sample"); err != nil {
 		t.Fatal(err)
 	}
-	jobs.finish(secondID, StageWorker, batchv1.JobFailed)
-
-	reconcileTimes(t, controller, 1)
-	got, err := controller.Runs.Get(ctx, "sample", metav1.GetOptions{})
+	updated, err := controller.Runs.Get(ctx, "sample", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	phase, _, _ := unstructured.NestedString(got.Object, "status", "phase")
-	if phase != "RequiresReview" || len(jobs.jobs) != 2 {
-		t.Fatalf("expected RequiresReview without retry on uncertain submission, got status=%v jobs=%d", got.Object["status"], len(jobs.jobs))
+	phase, _, _ := unstructured.NestedString(updated.Object, "status", "phase")
+	if phase != "Failed" || len(jobs.jobs) != 0 {
+		t.Fatalf("phase=%s jobs=%d", phase, len(jobs.jobs))
 	}
 }
 
-func TestStepExecutorFalImageToVideoWorkflow(t *testing.T) {
-	ctx := context.Background()
-	steps := []interface{}{
-		map[string]interface{}{
-			"name":        "keyframe",
-			"type":        "image",
-			"providerRef": "fal-main",
-			"model":       "fal-ai/flux/dev",
-		},
-		map[string]interface{}{
-			"name":        "animate",
-			"type":        "video",
-			"providerRef": "fal-main",
-			"model":       "fal-ai/kling-video/v1.6/standard/image-to-video",
-			"dependsOn":   []interface{}{"keyframe"},
-		},
-		map[string]interface{}{
-			"name":      "render",
-			"type":      "ffmpeg",
-			"dependsOn": []interface{}{"animate"},
-			"ffmpeg": map[string]interface{}{
-				"operation":   renderer.OpRenderMP4,
-				"aspectRatio": "16:9",
-			},
-		},
-	}
-
-	run := testVideoRun(steps)
-	run.SetUID(types.UID("aaaa1111-bbbb-2222-cccc-333344445555"))
-	spec := run.Object["spec"].(map[string]interface{})
-	spec["inputs"] = map[string]interface{}{
-		"prompt": map[string]interface{}{"stringValue": "Neon rainy street in Tokyo"},
-	}
-	spec["workflowSnapshot"].(map[string]interface{})["outputs"] = []interface{}{
-		map[string]interface{}{"name": "final-video", "from": "render"},
-	}
-
-	vp := &unstructured.Unstructured{Object: map[string]interface{}{
-		"apiVersion": "kubereel.io/v1alpha1",
-		"kind":       "VideoProvider",
-		"metadata":   map[string]interface{}{"name": "fal-main", "namespace": "test"},
-		"spec": map[string]interface{}{
-			"type":           "fal",
-			"capabilities":   []interface{}{"image", "video"},
-			"models":         []interface{}{"fal-ai/flux/dev", "fal-ai/kling-video/v1.6/standard/image-to-video"},
-			"secretRef":      map[string]interface{}{"name": "fal-creds", "key": "fal-key"},
-			"maxConcurrent":  int64(2),
-			"timeoutSeconds": int64(90),
-		},
-	}}
-
-	dynClient := fake.NewSimpleDynamicClient(runtime.NewScheme(), run, vp)
-	controller, jobs := testStepController(t, run, 4)
-	controller.Runs = dynClient.Resource(VideoRunResource()).Namespace("test")
-	controller.Executor.Runs = controller.Runs
-	controller.Executor.Providers = dynClient.Resource(VideoProviderResource()).Namespace("test")
-
-	// 1. Submit and complete the fal image keyframe step -> image.png.
-	reconcileTimes(t, controller, 2)
-	if len(jobs.jobs) != 1 {
-		t.Fatalf("Jobs after keyframe submit = %d, want 1", len(jobs.jobs))
-	}
-
-	var imageJob *batchv1.Job
-	for _, imageJob = range jobs.jobs {
-	}
-	env := imageJob.Spec.Template.Spec.Containers[0].Env
-	if len(env) != 1 || env[0].Name != executor.EnvProviderAPIKey || env[0].ValueFrom == nil ||
-		env[0].ValueFrom.SecretKeyRef.Name != "fal-creds" || env[0].ValueFrom.SecretKeyRef.Key != "fal-key" {
-		t.Fatalf("expected fal SecretKeyRef env injection, got %+v", env)
-	}
-
-	imgID := imageJob.Labels["kubereel.io/workflow"]
-	imgDir := filepath.ToSlash(filepath.Join("workflows", imgID))
-	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x00, 0x00, 0x0d}
-	if err := controller.Executor.Artifacts.Put(ctx, imgDir+"/image.png", bytes.NewReader(pngBytes)); err != nil {
-		t.Fatal(err)
-	}
-	jobs.finish(imgID, StageWorker, batchv1.JobComplete)
-
-	// 2. Submit and verify the fal image-to-video step automatically receives imageInput -> clip.mp4.
-	reconcileTimes(t, controller, 3)
-	var videoJob *batchv1.Job
-	for _, candidate := range jobs.jobs {
-		if !isJobTerminal(candidate) {
-			videoJob = candidate
-		}
-	}
-	if videoJob == nil {
-		t.Fatal("expected active fal video Job")
-	}
-
-	vidID := videoJob.Labels["kubereel.io/workflow"]
-	vidDir := filepath.ToSlash(filepath.Join("workflows", vidID))
-	reqObj, err := controller.Executor.Artifacts.Open(ctx, vidDir+"/request.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	rawReq, err := io.ReadAll(reqObj)
-	_ = reqObj.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var vidReq executor.StepRequest
-	if err := json.Unmarshal(rawReq, &vidReq); err != nil {
-		t.Fatal(err)
-	}
-	if vidReq.Provider != executor.ProviderFal || vidReq.Model != "fal-ai/kling-video/v1.6/standard/image-to-video" ||
-		vidReq.ImageInput != imgDir+"/image.png" {
-		t.Fatalf("unexpected fal video StepRequest: %+v", vidReq)
-	}
-
-	if err := controller.Executor.Artifacts.Put(ctx, vidDir+"/clip.mp4", bytes.NewReader(testValidMP4())); err != nil {
-		t.Fatal(err)
-	}
-	jobs.finish(vidID, StageWorker, batchv1.JobComplete)
-
-	// 3. Submit and complete the final FFmpeg render step -> output.mp4.
-	reconcileTimes(t, controller, 3)
-	var renderJob *batchv1.Job
-	for _, candidate := range jobs.jobs {
-		if !isJobTerminal(candidate) {
-			renderJob = candidate
-		}
-	}
-	if renderJob == nil || renderJob.Labels["kubereel.io/stage"] != StageRender {
-		t.Fatalf("expected active render Job, got %+v", renderJob)
-	}
-
-	renderID := renderJob.Labels["kubereel.io/workflow"]
-	renderDir := filepath.ToSlash(filepath.Join("workflows", renderID))
-	if err := controller.Executor.Artifacts.Put(ctx, renderDir+"/output.mp4", bytes.NewReader(testValidMP4())); err != nil {
-		t.Fatal(err)
-	}
-	jobs.finish(renderID, StageRender, batchv1.JobComplete)
-	reconcileTimes(t, controller, 1)
-
-	got, err := controller.Runs.Get(ctx, "sample", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	phase, _, _ := unstructured.NestedString(got.Object, "status", "phase")
-	artifacts, _, _ := unstructured.NestedStringSlice(got.Object, "status", "artifacts")
-	if phase != "Succeeded" || len(artifacts) != 3 {
-		t.Fatalf("final status = %v", got.Object["status"])
-	}
-	if err := controller.Executor.cleanupArtifacts(ctx, got, time.Now().Add(time.Minute)); err != nil {
-		t.Fatalf("cleanupArtifacts = %v", err)
-	}
-}
-
-func TestStepExecutorFalRejectsUnlistedModel(t *testing.T) {
-	steps := []interface{}{
-		map[string]interface{}{
-			"name":        "keyframe",
-			"type":        "image",
-			"providerRef": "fal-main",
-			"model":       "fal-ai/unlisted-model",
-		},
-	}
-
-	run := testVideoRun(steps)
-	run.Object["spec"].(map[string]interface{})["inputs"] = map[string]interface{}{
-		"prompt": map[string]interface{}{"stringValue": "Test prompt"},
-	}
-
-	vp := &unstructured.Unstructured{Object: map[string]interface{}{
-		"apiVersion": "kubereel.io/v1alpha1",
-		"kind":       "VideoProvider",
-		"metadata":   map[string]interface{}{"name": "fal-main", "namespace": "test"},
-		"spec": map[string]interface{}{
-			"type":         "fal",
-			"capabilities": []interface{}{"image"},
-			"models":       []interface{}{"fal-ai/flux/dev"},
-			"secretRef":    map[string]interface{}{"name": "fal-creds", "key": "fal-key"},
-		},
-	}}
-
-	dynClient := fake.NewSimpleDynamicClient(runtime.NewScheme(), run, vp)
-	controller, jobs := testStepController(t, run, 2)
-	controller.Runs = dynClient.Resource(VideoRunResource()).Namespace("test")
-	controller.Executor.Runs = controller.Runs
-	controller.Executor.Providers = dynClient.Resource(VideoProviderResource()).Namespace("test")
-
-	reconcileTimes(t, controller, 2)
-	got, err := controller.Runs.Get(context.Background(), "sample", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	phase, _, _ := unstructured.NestedString(got.Object, "status", "phase")
-	errMsg, _, _ := unstructured.NestedString(got.Object, "status", "error")
-	if phase != "Failed" || len(jobs.jobs) != 0 || !strings.Contains(errMsg, "not listed in VideoProvider models") {
-		t.Fatalf("expected Failed without Job submission, got status=%v jobs=%d", got.Object["status"], len(jobs.jobs))
+func TestRetiredSavedJobCannotBeResubmitted(t *testing.T) {
+	if _, err := buildJobConfigFromSaved(savedJobConfig{ProviderName: "retired-remote"}); err == nil {
+		t.Fatal("retired external Job binding accepted")
 	}
 }

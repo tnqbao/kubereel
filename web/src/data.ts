@@ -19,11 +19,7 @@ export function overviewCounts(
 }
 
 // Serialize int64 inputs as decimal JSON numbers without rounding through Number.
-export function executionBody(
-  definitions: Input[],
-  fields: FormData,
-  allowPaid: boolean,
-) {
+export function executionBody(definitions: Input[], fields: FormData) {
   const entries = []
   for (const { name, type, required } of definitions) {
     const value = fields.get('input:' + name)
@@ -54,5 +50,5 @@ export function executionBody(
       throw new Error(`Enter a valid number for ${name}.`)
     entries.push(`${key}:${JSON.stringify({ [type + 'Value']: input })}`)
   }
-  return `{"inputs":{${entries.join(',')}},"allowPaid":${allowPaid}}`
+  return `{"inputs":{${entries.join(',')}}}`
 }

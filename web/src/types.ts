@@ -111,19 +111,6 @@ export type Artifact = {
   modifiedAt: string
 }
 
-export type ProviderKind = 'mock' | 'gemini' | 'fal'
-
-export type Provider = {
-  id: string
-  type: ProviderKind
-  enabled: boolean
-  capabilities: string[]
-  models?: string[]
-  maxConcurrent?: number
-  timeoutSeconds?: number
-  credentialsReferenced: boolean
-}
-
 export type User = { username: string; csrfToken: string }
 
 export type Token = {

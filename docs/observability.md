@@ -1,3 +1,5 @@
+> Rendering migration R02 retires external-provider request telemetry. Execution, Job, artifact and health observability below remain available.
+
 # Observability
 
 The control plane exposes `GET /healthz`, `GET /readyz`, and `GET /version`. Liveness checks the HTTP process and readiness checks its database. The Docker build accepts `KUBEREEL_VERSION` and `KUBEREEL_REVISION` build arguments. The build pipeline passes the Git revision and uses the tag for release builds.
@@ -25,11 +27,9 @@ scrape_configs:
 | `kubereel_step_duration_seconds` | Finished VideoRun step attempt duration by outcome |
 | `kubereel_step_retries_total` | Additional step attempts reserved |
 | `kubereel_artifacts_generated_total` | Published artifacts |
-| `kubereel_provider_request_duration_seconds` | Gemini and fal HTTP latency through receipt of headers |
-| `kubereel_provider_errors_total` | Provider HTTP attempts with transport errors or non-2xx responses |
 
-Counters and histograms report observations since the control plane process started. The active Job and VideoRun gauges use the existing informer caches and recover after startup synchronization. Worker provider metrics appear after the control plane observes the finished step. A worker killed before it writes its summary, or a Pod removed before collection, can leave those samples unavailable. Provider summaries contain aggregate counts and durations. See [Kubernetes termination messages](https://kubernetes.io/docs/tasks/debug/debug-application/determine-reason-pod-failure/) for the underlying transport.
+Counters and histograms report observations since the control plane process started. The active Job and VideoRun gauges use the existing informer caches and recover after startup synchronization.
 
-Application logs use JSON. Control plane execution events include `workflow_id` and `run_id`. Step and Job events add `step_id` and `job_id` when available. The Job submission event includes `work_id`, which links it to the worker's task logs. These identifiers stay in logs. Metric labels use only the finite provider and outcome sets.
+Application logs use JSON. Control plane execution events include `workflow_id` and `run_id`. Step and Job events add `step_id` and `job_id` when available. The Job submission event includes `work_id`, which links it to the worker's task logs. These identifiers stay in logs. Metric labels use only the finite outcome set.
 
 F29 covers metrics, logs, and system probes. Distributed trace export is outside this instrumentation.

@@ -1,6 +1,8 @@
+> During the rendering migration, the chart installs VideoWorkflow and VideoRun only. VideoProvider management and execution were retired in R02. Existing provider CRDs and credentials are left in the cluster for operator-reviewed backup and removal. See [retirement guidance](retired-generation.md). Provider-specific restore instructions below apply only to restoring the pre-pivot backup branch.
+
 # Helm Installation, Upgrade, Backup, CRD Migration, and Uninstall
 
-`charts/kubereel` deploys KubeReel as a single permanent control-plane container (`kubereel serve`) with namespace-scoped RBAC, three CustomResourceDefinitions (`VideoWorkflow`, `VideoRun`, `VideoProvider`), and PVC-backed storage (`/data`). Temporary `worker` and `render` Kubernetes Jobs reuse the same pinned container image on demand.
+`charts/kubereel` deploys KubeReel as a single permanent control-plane container (`kubereel serve`) with namespace-scoped RBAC, two transitional CustomResourceDefinitions (`VideoWorkflow`, `VideoRun`), and PVC-backed storage (`/data`). Temporary `worker` and `render` Kubernetes Jobs reuse the same pinned container image on demand.
 
 ## 1. Installation
 

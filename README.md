@@ -10,7 +10,7 @@ The migration specification and incremental R-series roadmap are in [SPEC.md](SP
 
 ## Migration status
 
-R01 completes the architecture audit and specification update. R02–R26 remain pending. The current executable and Helm chart still contain the v0.1.3 external-provider workflow implementation. Existing FFmpeg processing, administrator authentication, storage, Kubernetes execution and media UI provide reusable foundations.
+R01 completes the architecture audit. R02 retires external generation adapters, provider management, AI Studio and the VideoProvider installation path. R03–R26 remain pending. FFmpeg processing, administrator authentication, storage, transitional local-fixture workflows, Kubernetes execution and media UI remain available. See [retirement guidance](docs/retired-generation.md) before upgrading an existing installation.
 
 The pre-pivot source is preserved at commit 8653331b8f6fcbd805841dea4e9d08668c31f49b on branch backup/pre-distributed-rendering-2026-11-30. [CHANGELOG.md](CHANGELOG.md) describes historical releases. Existing API and operations documents describe that runtime until their corresponding migration tasks update them.
 
@@ -58,7 +58,7 @@ helm install kubereel ./charts/kubereel --namespace kubereel --create-namespace
 kubectl -n kubereel port-forward service/kubereel-kubereel 8080:8080
 ```
 
-Open http://localhost:8080 and complete administrator setup. The existing UI offers the prior Studio/workflow experience. The project-and-scene workspace becomes available through the R-series tasks. Helm currently uses pinned v0.1.3 image defaults. Packaging updates will publish images for the new rendering runtime.
+Open http://localhost:8080 and complete administrator setup. The existing UI offers transitional workflows, execution history, media and settings. The project-and-scene workspace becomes available through the R-series tasks. Helm currently uses pinned v0.1.3 image defaults. Packaging updates will publish images for the new rendering runtime.
 
 The historical release remains available through the OCI chart.
 

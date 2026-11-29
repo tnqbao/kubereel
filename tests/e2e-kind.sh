@@ -220,53 +220,6 @@ assert "unknown dependency" in invalid["status"]["error"]
 PY
 kubectl --kubeconfig "$kubeconfig" -n kubereel-test patch videorun dag-valid --subresource=status --type=merge -p '{"status":{"steps":[{"name":"first","phase":"Succeeded"},{"name":"second","phase":"Pending"},{"name":"independent","phase":"Pending"}]}}'
 kubectl --kubeconfig "$kubeconfig" -n kubereel-test wait --for=jsonpath='{.status.steps[1].ready}'=true videorun/dag-valid --timeout=60s
-kubectl --kubeconfig "$kubeconfig" wait --for=condition=Established crd/videoproviders.kubereel.io --timeout=60s
-cat >"$workdir/videoprovider.yaml" <<'YAML'
-apiVersion: kubereel.io/v1alpha1
-kind: VideoProvider
-metadata:
-  name: sample-provider
-  namespace: kubereel-test
-spec:
-  type: gemini
-  capabilities: [text]
-  models: [example-model]
-  baseURL: https://example.com/api
-  secretRef: {name: provider-credentials, key: api-key}
-  maxConcurrent: 2
-  timeoutSeconds: 60
-YAML
-kubectl --kubeconfig "$kubeconfig" apply -f "$workdir/videoprovider.yaml"
-kubectl --kubeconfig "$kubeconfig" -n kubereel-test get videoprovider sample-provider -o json >"$workdir/videoprovider.json"
-python3 - "$workdir/videoprovider.json" <<'PY'
-import json, sys
-with open(sys.argv[1], encoding="utf-8") as source:
-    spec = json.load(source)["spec"]
-assert spec["type"] == "gemini"
-assert spec["capabilities"] == ["text"]
-assert spec["models"] == ["example-model"]
-assert spec["baseURL"] == "https://example.com/api"
-assert spec["secretRef"] == {"name": "provider-credentials", "key": "api-key"}
-assert spec["maxConcurrent"] == 2
-assert spec["timeoutSeconds"] == 60
-PY
-if kubectl --kubeconfig "$kubeconfig" -n kubereel-test patch videoprovider sample-provider --type=json -p='[{"op":"remove","path":"/spec/secretRef"}]' >"$workdir/provider-invalid.log" 2>&1; then
-  printf 'provider without a Secret reference was accepted\n' >&2
-  exit 1
-fi
-if ! grep -q 'a Secret reference is required' "$workdir/provider-invalid.log"; then
-  cat "$workdir/provider-invalid.log" >&2
-  exit 1
-fi
-if printf '%s\n' 'apiVersion: kubereel.io/v1alpha1' 'kind: VideoProvider' 'metadata: {name: invalid, namespace: kubereel-test}' 'spec: {type: mock, capabilities: [text], apiKey: not-a-real-key}' | kubectl --kubeconfig "$kubeconfig" apply --dry-run=server --validate=strict -f - >"$workdir/provider-secret.log" 2>&1; then
-  printf 'provider accepted a credential field\n' >&2
-  exit 1
-fi
-if ! grep -q 'spec.apiKey' "$workdir/provider-secret.log"; then
-  cat "$workdir/provider-secret.log" >&2
-  exit 1
-fi
-printf '%s\n' 'apiVersion: kubereel.io/v1alpha1' 'kind: VideoProvider' 'metadata: {name: mock, namespace: kubereel-test}' 'spec: {type: mock, capabilities: [text, image]}' | kubectl --kubeconfig "$kubeconfig" apply -f -
 cat >"$workdir/mock-image-run.yaml" <<'YAML'
 apiVersion: kubereel.io/v1alpha1
 kind: VideoRun
@@ -562,32 +515,6 @@ except urllib.error.HTTPError as error:
 else:
     raise RuntimeError('duplicate setup succeeded')
 
-# Verify versioned provider management against real Kubernetes RBAC and CRD validation.
-def provider_request(method, path='', payload=None, expected=200):
-    data = None if payload is None else json.dumps(payload).encode()
-    request = urllib.request.Request(
-        base + '/api/v1/providers' + path, data=data, method=method,
-        headers={**auth_headers, 'Content-Type': 'application/json'},
-    )
-    with urllib.request.urlopen(request, timeout=10) as response:
-        assert response.status == expected
-        body = response.read()
-    assert b'e2e-fake-provider-key' not in body and b'secretRef' not in body
-    return json.loads(body) if body else None
-
-provider_request('POST', payload={'id': 'managed-mock', 'type': 'mock', 'capabilities': ['image']}, expected=201)
-assert provider_request('POST', '/managed-mock/test')['check'] == 'local_configuration'
-assert provider_request('PATCH', '/managed-mock', {'enabled': False})['enabled'] is False
-assert provider_request('GET', '/managed-mock')['type'] == 'mock'
-assert len(provider_request('GET', '?limit=1')['items']) == 1
-provider_request('DELETE', '/managed-mock', expected=204)
-provider_request('POST', payload={
-    'id': 'managed-gemini', 'type': 'gemini', 'capabilities': ['text'],
-    'apiKey': 'e2e-fake-provider-key',
-}, expected=201)
-assert provider_request('PATCH', '/managed-gemini', {'apiKey': 'e2e-fake-provider-key-rotated'})['credentialsReferenced']
-provider_request('DELETE', '/managed-gemini', expected=204)
-
 # Exercise workflow definition CRUD through real CRD validation and RBAC.
 def workflow_request(method, path='', payload=None, expected=200, headers=auth_headers):
     request = urllib.request.Request(
@@ -752,7 +679,6 @@ assert re.search(r'^kubereel_artifacts_generated_total [1-9]', metrics, re.M)
 assert 'kubereel_execution_duration_seconds_count{outcome="Succeeded"}' in metrics
 assert 'kubereel_step_duration_seconds_count{outcome="Succeeded"}' in metrics
 assert 'kubereel_active_jobs ' in metrics
-assert 'kubereel_provider_errors_total{provider="fal"}' in metrics
 assert scheduled['lastRunId'] not in metrics
 
 workflow_request('DELETE', '/scheduled-definition', expected=204)
@@ -1133,10 +1059,9 @@ for kind_name in deployment/kubereel-kubereel service/kubereel-kubereel servicea
     exit 1
   fi
 done
-kubectl --kubeconfig "$kubeconfig" get crd videoworkflows.kubereel.io videoruns.kubereel.io videoproviders.kubereel.io >/dev/null
+kubectl --kubeconfig "$kubeconfig" get crd videoworkflows.kubereel.io videoruns.kubereel.io >/dev/null
 kubectl --kubeconfig "$kubeconfig" -n kubereel-test get videoworkflow sample >/dev/null
-kubectl --kubeconfig "$kubeconfig" -n kubereel-test get videoprovider sample-provider >/dev/null
-kubectl --kubeconfig "$kubeconfig" -n kubereel-test delete videoworkflows,videoproviders --all --timeout=60s >/dev/null
+kubectl --kubeconfig "$kubeconfig" -n kubereel-test delete videoworkflows --all --timeout=60s >/dev/null
 kubectl --kubeconfig "$kubeconfig" delete -f ./charts/kubereel/crds/ --timeout=60s >/dev/null
 printf 'Helm install, CRD migration, upgrade, backup, and uninstall verified\n'
 exit 0

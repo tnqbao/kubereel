@@ -43,7 +43,6 @@ type Controller struct {
 	Schedules           *service.Schedules
 	ExecutionRepository *repository.ExecutionRepository
 	WorkflowDefinitions *repository.WorkflowDefinitionRepository
-	ProviderRepository  *repository.ProviderRepository
 	Workflows           *service.WorkflowService
 	Jobs                Jobs
 	Config              JobConfig

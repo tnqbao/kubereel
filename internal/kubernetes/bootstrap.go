@@ -27,7 +27,6 @@ type clusterClients struct {
 	jobs      batchclient.JobInterface
 	core      coreclient.CoreV1Interface
 	runs      dynamic.ResourceInterface
-	providers dynamic.ResourceInterface
 }
 
 // NewControllerFromCluster connects to the in-cluster Kubernetes API, verifies RBAC
@@ -60,7 +59,6 @@ func NewControllerFromCluster(
 	jobLock := &sync.Mutex{}
 	executor := &StepExecutor{
 		Runs:          clients.runs,
-		Providers:     clients.providers,
 		Jobs:          clients.jobs,
 		Workflows:     workflows,
 		Config:        jobCfg,
@@ -77,7 +75,6 @@ func NewControllerFromCluster(
 		Schedules:           service.NewSchedules(definitions, runs),
 		ExecutionRepository: runs,
 		WorkflowDefinitions: definitions,
-		ProviderRepository:  repository.NewProviderRepository(clients.providers, clients.core.Secrets(cfg.Kubernetes.Namespace)),
 		Workflows:           workflows,
 		Jobs:                clients.jobs,
 		Config:              jobCfg,
@@ -166,7 +163,6 @@ func newClusterClients(namespace string) (clusterClients, error) {
 		jobs:      batchClient.Jobs(namespace),
 		core:      coreClient,
 		runs:      dynamicClient.Resource(VideoRunResource()).Namespace(namespace),
-		providers: dynamicClient.Resource(VideoProviderResource()).Namespace(namespace),
 	}, nil
 }
 
@@ -180,10 +176,6 @@ func verifyClusterAccess(ctx context.Context, clients clusterClients, namespace 
 
 	if _, err := clients.runs.List(probeCtx, metav1.ListOptions{Limit: 1}); err != nil {
 		return fmt.Errorf("verify VideoRun access: %w", err)
-	}
-
-	if _, err := clients.providers.List(probeCtx, metav1.ListOptions{Limit: 1}); err != nil {
-		return fmt.Errorf("verify VideoProvider access: %w", err)
 	}
 
 	if _, err := clients.workflows.List(probeCtx, metav1.ListOptions{Limit: 1}); err != nil {

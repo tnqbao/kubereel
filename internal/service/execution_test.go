@@ -14,16 +14,13 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 )
 
-func TestExecutionApprovalAndRequiredInputs(t *testing.T) {
+func TestExecutionRejectsRetiredProvidersAndValidatesInputs(t *testing.T) {
 	snapshot := map[string]any{
 		"steps":  []any{map[string]any{"providerRef": "external"}},
 		"inputs": []any{map[string]any{"name": "prompt", "type": "string", "required": true}},
 	}
-	if err := checkPaidExecution(snapshot, false); !errors.Is(err, ErrPaidExecutionApproval) {
-		t.Fatalf("approval = %v", err)
-	}
-	if err := checkPaidExecution(snapshot, true); err != nil {
-		t.Fatal(err)
+	if err := validateLocalExecution(snapshot); !errors.Is(err, workflow.ErrInvalid) {
+		t.Fatalf("retired workflow error = %v", err)
 	}
 	if err := validateExecutionInputs(snapshot, nil); !errors.Is(err, workflow.ErrInvalid) {
 		t.Fatalf("missing input = %v", err)

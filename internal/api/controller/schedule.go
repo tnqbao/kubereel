@@ -36,7 +36,6 @@ func (ctrl ScheduleController) put(c echo.Context) error {
 		Paused             bool            `json:"paused"`
 		Inputs             json.RawMessage `json:"inputs"`
 		MaxConcurrentSteps int64           `json:"maxConcurrentSteps"`
-		AllowPaid          bool            `json:"allowPaid"`
 	}
 	if err := decodeStrictJSON(c.Response(), c.Request(), 32<<10, &req); err != nil {
 		return scheduleError(c, workflow.ErrInvalid)
@@ -50,7 +49,7 @@ func (ctrl ScheduleController) put(c echo.Context) error {
 	}
 	opts := service.ScheduleOptions{
 		Cron: req.Cron, Paused: req.Paused, ExecutionOptions: service.ExecutionOptions{
-			Inputs: input, AllowPaid: req.AllowPaid, MaxConcurrentSteps: req.MaxConcurrentSteps,
+			Inputs: input, MaxConcurrentSteps: req.MaxConcurrentSteps,
 		},
 	}
 	schedule, err := ctrl.Service.Put(c.Request().Context(), c.Param("id"), opts)
@@ -70,7 +69,7 @@ func (ctrl ScheduleController) delete(c echo.Context) error {
 func scheduleError(c echo.Context, err error) error {
 	status, code, message := http.StatusServiceUnavailable, "service_unavailable", "workflow schedules unavailable"
 	switch {
-	case errors.Is(err, workflow.ErrInvalid), errors.Is(err, service.ErrPaidExecutionApproval):
+	case errors.Is(err, workflow.ErrInvalid):
 		status, code, message = http.StatusBadRequest, "invalid_request", err.Error()
 	case apierrors.IsBadRequest(err), apierrors.IsInvalid(err):
 		status, code, message = http.StatusBadRequest, "invalid_request", "Kubernetes rejected the schedule or run options"

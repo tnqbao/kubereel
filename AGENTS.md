@@ -17,9 +17,9 @@ Never restore Google Flow integrations or browser automation.
 ## Task Rules
 
 - Read SPEC.md and AGENTS.md before implementation.
-- One user request equals one task.
+- Implement one roadmap task per atomic commit.
 - Implement only the requested task.
-- Do not implement future roadmap items automatically.
+- Continue subsequent roadmap tasks automatically only when the user explicitly authorizes the sequence.
 - Inspect existing code before making changes.
 - Preserve unrelated user changes.
 - Remove obsolete code instead of maintaining unnecessary compatibility.
@@ -138,4 +138,4 @@ Report:
 - Push status.
 - Recommended next task.
 
-Stop after completing the requested task.
+Stop after completing the authorized task or sequence, or report a concrete blocker requiring user input or unavailable infrastructure.

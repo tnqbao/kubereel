@@ -150,18 +150,6 @@ func (o runObserver) recordStep(ctx context.Context, run *unstructured.Unstructu
 	}
 	phase, _ := step["phase"].(string)
 	o.metrics.StepFinished(phase, statusElapsed(step, time.Time{}))
-	provider, _, _ := unstructured.NestedString(prior, "jobConfig", "providerName")
-	if provider == "" || job == "" || o.repository == nil {
-		return
-	}
-	readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	summary, err := o.repository.ProviderSummary(readCtx, run, name, job)
-	if err != nil {
-		logger.WarnContext(ctx, "provider metrics unavailable", "step_id", name, "job_id", job)
-		return
-	}
-	o.metrics.RecordProviderSummary(summary)
 }
 
 func statusElapsed(status map[string]any, fallback time.Time) time.Duration {
