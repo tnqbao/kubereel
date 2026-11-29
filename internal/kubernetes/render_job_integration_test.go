@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tnqbao/kubereel/internal/renderer"
+	"github.com/tnqbao/kubereel/internal/task"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -67,6 +68,7 @@ func TestRenderingJobOnKubernetes(t *testing.T) {
 	item.Attempt.Spec.Inputs[0].SizeBytes = int64(pngSource.Len())
 	item.Attempt.Spec.Inputs[0].SHA256 = hex.EncodeToString(digest[:])
 	item.Attempt.Spec.Limits = renderer.TaskLimits{InputBytes: 1 << 20, OutputBytes: 1 << 20, ScratchBytes: 128 << 20, TimeoutSeconds: 60}
+	tasks, item := persistObservedTask(t, item)
 	workload, err := RenderingWorkload(item, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -88,6 +90,11 @@ func TestRenderingJobOnKubernetes(t *testing.T) {
 	if _, err = cluster.CoreV1().ConfigMaps(namespace).Create(ctx, workload.Spec, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	watchCtx, stopWatch := context.WithCancel(ctx)
+	watchDone := make(chan struct{})
+	observer := &RenderReconciler{Tasks: tasks, Jobs: scoped.Jobs, Pods: scoped.Pods}
+	go func() { defer close(watchDone); observer.Run(watchCtx) }()
+	defer func() { stopWatch(); <-watchDone }()
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -129,5 +136,23 @@ func TestRenderingJobOnKubernetes(t *testing.T) {
 	if result.AttemptID != item.Attempt.ID || result.Output.SizeBytes < 1024 || len(result.Output.SHA256) != 64 || result.Mode != "cpu" {
 		t.Fatalf("runner result missing: %s", logs)
 	}
+	for {
+		state, err := tasks.Get(ctx, item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state.State == task.Failed && state.Error != nil && state.Error.Code == "output_unpublished" {
+			break
+		}
+		if state.State == task.Completed {
+			t.Fatal("reconciler completed an unpublished fixture output")
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-ticker.C:
+		}
+	}
+	t.Log("SQLite reconciler persisted Job/Pod identity and rejected completion without backend publication")
 	t.Logf("CPU rendering Job succeeded on %s; output=%d bytes, SHA-256=%s; no worker PVC", pod.Spec.NodeName, result.Output.SizeBytes, result.Output.SHA256)
 }

@@ -39,6 +39,7 @@ type Jobs interface {
 
 // Controller reconciles durable workflow executions and runs the VideoRun controller.
 type Controller struct {
+	Rendering           *RenderReconciler
 	Metrics             *observability.Metrics
 	Schedules           *service.Schedules
 	ExecutionRepository *repository.ExecutionRepository
@@ -54,23 +55,22 @@ type Controller struct {
 
 // Run reconciles durable workflow state until ctx is cancelled.
 func (c *Controller) Run(ctx context.Context) {
+	backgrounds := []func(context.Context){}
 	if c.Schedules != nil {
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			c.Schedules.Run(ctx)
-		}()
-		defer func() { <-done }()
+		backgrounds = append(backgrounds, c.Schedules.Run)
 	}
-
 	if c.VideoRuns != nil {
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			c.VideoRuns.Run(ctx)
-		}()
-		defer func() { <-done }()
+		backgrounds = append(backgrounds, c.VideoRuns.Run)
 	}
+	if c.Rendering != nil {
+		backgrounds = append(backgrounds, c.Rendering.Run)
+	}
+	var running sync.WaitGroup
+	for _, run := range backgrounds {
+		running.Add(1)
+		go func() { defer running.Done(); run(ctx) }()
+	}
+	defer running.Wait()
 
 	ticker := time.NewTicker(reconcileInterval)
 	defer ticker.Stop()

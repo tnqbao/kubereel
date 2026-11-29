@@ -37,6 +37,7 @@ func NewControllerFromCluster(
 	workflows *service.WorkflowService,
 	artifacts storage.Store,
 	metrics *observability.Metrics,
+	tasks *repository.RenderTasks,
 ) (*Controller, error) {
 	if !cfg.Kubernetes.Enabled {
 		return nil, nil
@@ -71,6 +72,7 @@ func NewControllerFromCluster(
 	runs := repository.NewExecutionRepository(clients.runs, clients.jobs, clients.core.Pods(cfg.Kubernetes.Namespace))
 	observer := runObserver{repository: runs, metrics: metrics}
 	return &Controller{
+		Rendering:           &RenderReconciler{Tasks: tasks, Jobs: clients.jobs, Pods: clients.core.Pods(cfg.Kubernetes.Namespace)},
 		Metrics:             metrics,
 		Schedules:           service.NewSchedules(definitions, runs),
 		ExecutionRepository: runs,

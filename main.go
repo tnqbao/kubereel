@@ -174,7 +174,7 @@ func runServer(ctx context.Context, cfg config.Config) (runErr error) {
 	workflowSvc := service.NewWorkflowService(workflowRepo, artifacts, providerSvc)
 
 	metrics := observability.NewMetrics()
-	operator, err := kubernetes.NewControllerFromCluster(ctx, cfg, workflowSvc, artifacts, metrics)
+	operator, err := kubernetes.NewControllerFromCluster(ctx, cfg, workflowSvc, artifacts, metrics, repository.NewRenderTasks(db))
 	if err != nil {
 		return err
 	}

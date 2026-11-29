@@ -142,3 +142,5 @@ R08 enables [standalone CPU scene rendering](docs/standalone-rendering.md) from 
 R09 adds the [namespace-scoped Kubernetes rendering client](docs/kubernetes-rendering-clients.md) with bounded Job/Pod availability checks. Scene Job creation, reconciliation and HTTP artifact transport remain R10–R13.
 
 R10 adds [isolated rendering Job creation](docs/kubernetes-rendering-jobs.md) with deterministic task/attempt identities, resource limits, immutable specs and local scratch. An actual CPU fixture Job has passed on Kind without a worker PVC. Production scene dispatch still awaits R11–R13.
+
+R11 adds [SQLite rendering reconciliation](docs/rendering-reconciliation.md): Job/Pod identity, node assignment, bounded watch recovery and publication-aware completion. Job admission and worker HTTP transfer remain R12–R13.
