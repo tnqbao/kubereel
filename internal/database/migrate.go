@@ -112,6 +112,57 @@ var schemaMigrations = []migration{
         ALTER TABLE project_assets ADD COLUMN created_at TEXT NOT NULL DEFAULT '';
         CREATE INDEX idx_asset_state ON project_assets(state,id);`,
 	},
+	{
+		version: 5,
+		sql: `CREATE TABLE render_tasks (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL,
+            scene_id TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            execution_mode TEXT NOT NULL CHECK(execution_mode IN ('standalone','kubernetes')),
+            state TEXT NOT NULL CHECK(state IN ('DRAFT','QUEUED','SCHEDULED','RUNNING','UPLOADING','COMPLETED','FAILED','CANCELLED','RETRYING')),
+            current_attempt TEXT NOT NULL,
+            max_attempts INTEGER NOT NULL DEFAULT 3 CHECK(max_attempts BETWEEN 1 AND 5),
+            started_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            completed_at TEXT,
+            output TEXT CHECK(output IS NULL OR json_valid(output)),
+            error TEXT CHECK(error IS NULL OR json_valid(error)),
+            FOREIGN KEY(scene_id,project_id,revision) REFERENCES scene_revisions(scene_id,project_id,revision),
+            FOREIGN KEY(id,current_attempt) REFERENCES render_attempts(task_id,id) DEFERRABLE INITIALLY DEFERRED
+        );
+        CREATE INDEX idx_render_tasks_queue ON render_tasks(state,created_at,id);
+        CREATE INDEX idx_render_tasks_project ON render_tasks(project_id,id);
+        CREATE UNIQUE INDEX idx_render_scene_active ON render_tasks(scene_id,revision) WHERE state NOT IN ('COMPLETED','FAILED','CANCELLED');
+        CREATE TABLE render_attempts (
+            id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL REFERENCES render_tasks(id),
+            number INTEGER NOT NULL CHECK(number>0),
+            state TEXT NOT NULL CHECK(state IN ('DRAFT','QUEUED','SCHEDULED','RUNNING','UPLOADING','COMPLETED','FAILED','CANCELLED','RETRYING')),
+            error TEXT CHECK(error IS NULL OR json_valid(error)),
+            spec TEXT NOT NULL CHECK(json_valid(spec)),
+            job_name TEXT NOT NULL DEFAULT '',
+            job_uid TEXT NOT NULL DEFAULT '',
+            pod_uid TEXT NOT NULL DEFAULT '',
+            node TEXT NOT NULL DEFAULT '',
+            progress INTEGER NOT NULL DEFAULT 0 CHECK(progress BETWEEN 0 AND 100),
+            started_at TEXT,
+            completed_at TEXT,
+            UNIQUE(task_id,id),
+            UNIQUE(task_id,number)
+        );
+        CREATE TRIGGER render_snapshot_immutable BEFORE UPDATE OF spec,task_id,id,number ON render_attempts
+        BEGIN SELECT RAISE(ABORT, 'render attempt snapshots are immutable'); END;
+        CREATE TRIGGER render_task_identity_immutable BEFORE UPDATE OF project_id,scene_id,revision,execution_mode,id ON render_tasks
+        BEGIN SELECT RAISE(ABORT, 'render task identity is immutable'); END;
+        CREATE TABLE render_publications (
+            attempt_id TEXT PRIMARY KEY REFERENCES render_attempts(id),
+            artifact TEXT NOT NULL CHECK(json_valid(artifact)),
+            storage_key TEXT NOT NULL UNIQUE,
+            state TEXT NOT NULL CHECK(state IN ('PENDING','READY','DELETING'))
+        );`,
+	},
 }
 
 // runMigrations applies migrations in order, atomically recording each version with its SQL.

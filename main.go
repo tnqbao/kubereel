@@ -157,6 +157,13 @@ func runServer(ctx context.Context, cfg config.Config) (runErr error) {
 	defer func() { runErr = errors.Join(runErr, assetSvc.Close()) }()
 	stopAssets := startBackgroundService(ctx, assetSvc.Run)
 	defer stopAssets()
+	publications, err := service.NewRenderPublications(ctx, repository.NewRenderTasks(db), artifacts, filepath.Join(filepath.Dir(cfg.Database), "temporary"), min(cfg.ArtifactMaxBytes, 1<<30))
+	if err != nil {
+		return fmt.Errorf("initialize render publication recovery: %w", err)
+	}
+	defer func() { runErr = errors.Join(runErr, publications.Close()) }()
+	stopPublications := startBackgroundService(ctx, publications.Run)
+	defer stopPublications()
 	providerSvc := service.NewProviderService(provider.NewManager())
 	workflowRepo := repository.NewWorkflowRepository(db)
 	workflowSvc := service.NewWorkflowService(workflowRepo, artifacts, providerSvc)

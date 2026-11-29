@@ -134,3 +134,5 @@ Defaults allow 1 GiB per source, 2 MiB per subtitle, two simultaneous uploads an
 CPU rendering operations, presets, composition settings and limits are documented in [CPU rendering](docs/cpu-rendering.md). R05 adds background mixing, burned subtitles, logo overlays and still-image scenes to the existing renderer. Task submission and the production workspace remain on the roadmap.
 
 The [immutable render task runner](docs/render-task-runner.md) accepts `kubereel render --task PATH`, verifies source integrity, applies bounded CPU rendering and emits the published output digest. The same image contains the control plane and runner; distributed task transport remains pending R13.
+
+R07 adds the [durable rendering lifecycle](docs/render-task-lifecycle.md): SQLite task/attempt snapshots, fenced transitions and crash-safe output publication. Standalone scene submission and execution remain R08; Kubernetes scene Jobs and task-scoped HTTP transfers remain R09–R13.

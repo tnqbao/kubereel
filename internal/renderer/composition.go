@@ -192,12 +192,24 @@ func compositionGraph(req Request, inputs []probedMedia, audioPath string, width
 }
 
 func outputDuration(req Request, inputs []probedMedia) (float64, error) {
-	if inputs[0].image {
+	sources := make([]MediaInfo, 0, len(inputs))
+	for _, item := range inputs {
+		sources = append(sources, MediaInfo{DurationSeconds: item.duration})
+	}
+	return OutputDuration(req, sources)
+}
+
+// OutputDuration resolves a scene timeline from immutable source metadata.
+func OutputDuration(req Request, sources []MediaInfo) (float64, error) {
+	if len(req.Inputs) == 0 || len(req.Inputs) != len(sources) {
+		return 0, ErrInvalidRequest
+	}
+	if isImageKey(req.Inputs[0]) {
 		return req.DurationSeconds, nil
 	}
 	available := -req.StartSeconds
-	for _, item := range inputs {
-		available += item.duration
+	for _, item := range sources {
+		available += item.DurationSeconds
 	}
 	if !isFiniteRange(available, MinDurationSeconds, MaxDurationSeconds) {
 		return 0, fmt.Errorf("%w: invalid source duration or trim starts beyond the source", ErrInvalidRequest)

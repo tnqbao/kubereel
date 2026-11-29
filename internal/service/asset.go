@@ -23,7 +23,6 @@ import (
 	"github.com/tnqbao/kubereel/internal/renderer"
 	"github.com/tnqbao/kubereel/internal/repository"
 	"github.com/tnqbao/kubereel/internal/storage"
-	"golang.org/x/sys/unix"
 )
 
 var ErrAssetBusy = errors.New("asset upload capacity is busy")
@@ -61,23 +60,11 @@ func NewAssets(ctx context.Context, repo *repository.ProjectRepository, store st
 		return nil, fmt.Errorf("invalid asset service configuration")
 	}
 	staging := filepath.Join(temporaryDir, "assets")
-	if err := os.MkdirAll(staging, 0700); err != nil {
-		return nil, fmt.Errorf("create asset staging directory: %w", err)
-	}
-	info, err := os.Lstat(staging)
+	lock, err := storage.LockDirectory(staging)
 	if err != nil {
-		return nil, fmt.Errorf("inspect asset staging directory: %w", err)
+		return nil, fmt.Errorf("lock asset storage: %w", err)
 	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("asset staging path must be a directory")
-	}
-	lock, err := os.OpenFile(filepath.Join(staging, ".writer.lock"), os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return nil, fmt.Errorf("open asset writer lock: %w", err)
-	}
-	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return nil, errors.Join(fmt.Errorf("asset storage already has a writer: %w", err), lock.Close())
-	}
+
 	lease, err := workspaceID()
 	if err != nil {
 		return nil, errors.Join(err, lock.Close())
@@ -97,7 +84,11 @@ func NewAssets(ctx context.Context, repo *repository.ProjectRepository, store st
 }
 
 func (s *Assets) cleanupStaging(ctx context.Context) error {
-	entries, err := os.ReadDir(s.staging)
+	return cleanupUploadStaging(ctx, s.staging)
+}
+
+func cleanupUploadStaging(ctx context.Context, staging string) error {
+	entries, err := os.ReadDir(staging)
 	if err != nil {
 		return fmt.Errorf("list asset staging: %w", err)
 	}
@@ -108,7 +99,7 @@ func (s *Assets) cleanupStaging(ctx context.Context) error {
 		if !assetStagingName.MatchString(entry.Name()) {
 			continue
 		}
-		if err = os.RemoveAll(filepath.Join(s.staging, entry.Name())); err != nil {
+		if err = os.RemoveAll(filepath.Join(staging, entry.Name())); err != nil {
 			return fmt.Errorf("clean abandoned asset staging: %w", err)
 		}
 	}

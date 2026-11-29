@@ -157,7 +157,8 @@ func (r *Renderer) Render(ctx context.Context, store storage.Store, req Request,
 		return err
 	}
 
-	if err := r.validateRenderedFile(ctx, outputPath, req, targetWidth, targetHeight, expectAudio); err != nil {
+	req.Width, req.Height = targetWidth, targetHeight
+	if _, err := r.ValidateOutput(ctx, outputPath, req, expectAudio); err != nil {
 		return err
 	}
 
@@ -374,32 +375,29 @@ func formatSeconds(seconds float64) string {
 	return strconv.FormatFloat(seconds, 'f', 3, 64)
 }
 
-func (r *Renderer) validateRenderedFile(
-	ctx context.Context,
-	outputPath string,
-	req Request,
-	expectedWidth, expectedHeight int,
-	expectAudio bool,
-) error {
+// ValidateOutput checks the file container, streams and immutable expected settings.
+func (r *Renderer) ValidateOutput(ctx context.Context, outputPath string, req Request, expectAudio bool) (MediaInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	file, err := os.Open(outputPath)
 	if err != nil {
-		return fmt.Errorf("open rendered MP4: %w", err)
+		return MediaInfo{}, fmt.Errorf("open rendered MP4: %w", err)
 	}
 	defer file.Close()
 
 	info, err := file.Stat()
 	if err != nil {
-		return fmt.Errorf("stat rendered MP4: %w", err)
+		return MediaInfo{}, fmt.Errorf("stat rendered MP4: %w", err)
 	}
 
 	if info.Size() >= r.outputLimit() {
-		return storage.ErrTooLarge
+		return MediaInfo{}, storage.ErrTooLarge
 	}
 	if err := validateMP4Reader(ctx, file, info.Size()); err != nil {
-		return fmt.Errorf("validate rendered MP4 container: %w", err)
+		return MediaInfo{}, fmt.Errorf("validate rendered MP4 container: %w", err)
 	}
 
-	return r.verifyRenderedStreams(ctx, outputPath, req, expectedWidth, expectedHeight, expectAudio)
+	return r.verifyRenderedStreams(ctx, outputPath, req, req.Width, req.Height, expectAudio)
 }
 
 func (r *Renderer) verifyRenderedStreams(
@@ -408,24 +406,20 @@ func (r *Renderer) verifyRenderedStreams(
 	req Request,
 	expectedWidth, expectedHeight int,
 	expectAudio bool,
-) error {
+) (MediaInfo, error) {
 	args := []string{
-		"-v", "error",
-		"-protocol_whitelist", "file",
-		"-print_format", "json",
-		"-show_format",
-		"-show_streams",
-		outputPath,
+		"-v", "error", "-threads", "1", "-max_alloc", "67108864", "-protocol_whitelist", "file", "-f", "mov",
+		"-print_format", "json", "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,r_frame_rate", outputPath,
 	}
 
 	stdout, err := r.runCommandOutput(ctx, r.ffprobeBinary(), args, "ffprobe rendered output")
 	if err != nil {
-		return err
+		return MediaInfo{}, err
 	}
 
 	var parsed ffprobeOutput
 	if err := json.Unmarshal(stdout, &parsed); err != nil {
-		return fmt.Errorf("decode rendered output metadata: %w", err)
+		return MediaInfo{}, fmt.Errorf("decode rendered output metadata: %w", err)
 	}
 
 	duration, err := strconv.ParseFloat(parsed.Format.Duration, 64)
@@ -434,10 +428,10 @@ func (r *Renderer) verifyRenderedStreams(
 		tolerance = math.Max(tolerance, 1/float64(req.FPS)+0.05)
 	}
 	if err != nil || !isFiniteRange(duration, MinDurationSeconds, MaxDurationSeconds+2) || math.Abs(duration-req.DurationSeconds) > tolerance {
-		return fmt.Errorf("rendered duration does not match the requested %.3f seconds", req.DurationSeconds)
+		return MediaInfo{}, fmt.Errorf("rendered duration does not match the requested %.3f seconds", req.DurationSeconds)
 	}
 	if !strings.Contains(parsed.Format.FormatName, "mp4") {
-		return fmt.Errorf("rendered container %q is not MP4", parsed.Format.FormatName)
+		return MediaInfo{}, fmt.Errorf("rendered container %q is not MP4", parsed.Format.FormatName)
 	}
 
 	hasValidVideo := false
@@ -452,13 +446,17 @@ func (r *Renderer) verifyRenderedStreams(
 	}
 
 	if !hasValidVideo {
-		return fmt.Errorf("rendered MP4 missing expected %dx%d h264 video stream", expectedWidth, expectedHeight)
+		return MediaInfo{}, fmt.Errorf("rendered MP4 missing expected %dx%d h264 video stream", expectedWidth, expectedHeight)
 	}
 	if expectAudio && !hasValidAudio {
-		return fmt.Errorf("rendered MP4 missing expected aac audio stream")
+		return MediaInfo{}, fmt.Errorf("rendered MP4 missing expected aac audio stream")
 	}
 
-	return nil
+	info := MediaInfo{Format: parsed.Format.FormatName, DurationSeconds: duration, Streams: make([]MediaStream, 0, len(parsed.Streams))}
+	for _, stream := range parsed.Streams {
+		info.Streams = append(info.Streams, MediaStream{Kind: stream.CodecType, Codec: stream.CodecName, Width: stream.Width, Height: stream.Height})
+	}
+	return info, nil
 }
 
 func publishRenderedMP4(ctx context.Context, store storage.Store, localPath, outputKey string) (pubErr error) {

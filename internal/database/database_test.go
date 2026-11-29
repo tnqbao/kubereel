@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -107,5 +108,60 @@ func TestMigrations(t *testing.T) {
 	wantVersions := len(schemaMigrations) + 1
 	if versions != wantVersions || tables != 0 {
 		t.Errorf("versions = %d, rolled back tables = %d; want %d, 0", versions, tables, wantVersions)
+	}
+}
+
+func TestRenderingMigrationPreservesExistingWorkspace(t *testing.T) {
+	ctx := context.Background()
+	filename := filepath.Join(t.TempDir(), "legacy.db")
+	db, err := sql.Open("sqlite", filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec(`PRAGMA foreign_keys=ON`); err != nil {
+		t.Fatal(err)
+	}
+	if err = runMigrations(ctx, db, schemaMigrations[:4]); err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES('owner','admin','preserved','2026-11-30T00:00:00Z','2026-11-30T00:00:00Z');
+ INSERT INTO projects(id,owner_id,spec,created_at,updated_at) VALUES('project','owner','{"name":"Existing"}','2026-11-30T00:00:00Z','2026-11-30T00:00:00Z');
+ INSERT INTO project_assets(id,project_id,name,state,storage_key) VALUES('asset','project','source.mp4','READY','projects/project/assets/source.mp4');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := Open(ctx, filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	var hash, key string
+	if err = upgraded.QueryRow(`SELECT password_hash FROM users WHERE id='owner'`).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	if err = upgraded.QueryRow(`SELECT storage_key FROM project_assets WHERE id='asset' AND state='READY'`).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	if hash != "preserved" || key != "projects/project/assets/source.mp4" {
+		t.Fatal("upgrade altered existing account or asset")
+	}
+	var count int
+	if err = upgraded.QueryRow(`SELECT count(*) FROM render_tasks`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("new task catalog: %d %v", count, err)
+	}
+	rows, err := upgraded.Query(`PRAGMA foreign_key_check`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		t.Fatal("upgrade broke foreign-key integrity")
+	}
+	if err = rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 }
