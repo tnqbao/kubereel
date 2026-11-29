@@ -4,7 +4,9 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"os"
 	"time"
 )
@@ -35,4 +37,19 @@ type ManagedStore interface {
 	Store
 	io.Closer
 	Key(targetPath string) (string, error)
+}
+
+// CopyBounded streams at most maxBytes+1 bytes and observes cancellation between reads.
+func CopyBounded(ctx context.Context, destination io.Writer, source io.Reader, maxBytes int64) (int64, error) {
+	if maxBytes < 1 || maxBytes == math.MaxInt64 {
+		return 0, fmt.Errorf("invalid copy byte limit")
+	}
+	written, err := io.Copy(destination, io.LimitReader(contextReader{ctx: ctx, source: source}, maxBytes+1))
+	if err != nil {
+		return written, err
+	}
+	if written > maxBytes {
+		return written, ErrTooLarge
+	}
+	return written, ctx.Err()
 }

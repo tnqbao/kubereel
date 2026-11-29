@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -145,6 +146,13 @@ func runServer(ctx context.Context, cfg config.Config) (runErr error) {
 		return fmt.Errorf("bootstrap authentication: %w", err)
 	}
 
+	assetSvc, err := service.NewAssets(ctx, repository.NewProjectRepository(db), artifacts, filepath.Join(filepath.Dir(cfg.Database), "temporary"), cfg.ArtifactMaxBytes, cfg.AssetQuotaBytes)
+	if err != nil {
+		return fmt.Errorf("initialize source assets: %w", err)
+	}
+	defer func() { runErr = errors.Join(runErr, assetSvc.Close()) }()
+	stopAssets := startBackgroundService(ctx, assetSvc.Run)
+	defer stopAssets()
 	providerSvc := service.NewProviderService(provider.NewManager())
 	workflowRepo := repository.NewWorkflowRepository(db)
 	workflowSvc := service.NewWorkflowService(workflowRepo, artifacts, providerSvc)
@@ -157,6 +165,7 @@ func runServer(ctx context.Context, cfg config.Config) (runErr error) {
 
 	router := newBaseEcho(db)
 	(controller.ProjectController{Service: service.NewProjects(repository.NewProjectRepository(db))}).Register(router, middleware.RequireAPIAuth(authSvc))
+	(controller.ProjectAssetController{Service: assetSvc, MaxBytes: cfg.ArtifactMaxBytes}).Register(router, middleware.RequireAPIAuth(authSvc))
 	router.GET("/metrics", echo.WrapHandler(metrics.Handler()), middleware.RequireAPIAuth(authSvc))
 	webAuth := web.AuthController{Service: authSvc}
 	if operator != nil {
@@ -164,7 +173,7 @@ func runServer(ctx context.Context, cfg config.Config) (runErr error) {
 		registerClusterControllers(router, authSvc, workflowSvc, providerSvc, service.NewWorkflowDefinitions(operator.WorkflowDefinitions),
 			service.NewExecutions(operator.ExecutionRepository, operator.WorkflowDefinitions),
 			service.NewArtifacts(operator.ExecutionRepository, artifacts), operator.Schedules)
-		stopOperator := startBackgroundController(ctx, operator)
+		stopOperator := startBackgroundService(ctx, operator.Run)
 		defer stopOperator()
 	} else {
 		registerStandaloneControllers(router, authSvc)
@@ -175,6 +184,8 @@ func runServer(ctx context.Context, cfg config.Config) (runErr error) {
 		Addr:              cfg.Address,
 		Handler:           router,
 		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       10 * time.Minute,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 
 	slog.Info("starting HTTP server", "address", cfg.Address)
@@ -215,13 +226,13 @@ func registerStandaloneControllers(e *echo.Echo, auth *service.AuthService) {
 	}, web.RequireWebAuth(auth))
 }
 
-func startBackgroundController(ctx context.Context, operator *kubernetes.Controller) func() {
+func startBackgroundService(ctx context.Context, run func(context.Context)) func() {
 	controllerCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 
 	go func() {
 		defer close(done)
-		operator.Run(controllerCtx)
+		run(controllerCtx)
 	}()
 
 	return func() {

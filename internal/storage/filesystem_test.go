@@ -259,3 +259,42 @@ func TestFilesystemAtomicConcurrentPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCleanupIncompleteDoesNotFollowSymlinks(t *testing.T) {
+	store, root := newTestStore(t, 1024, 0)
+	assets := filepath.Join(root, "projects", "assets")
+	if err := os.MkdirAll(assets, 0700); err != nil {
+		t.Fatal(err)
+	}
+	name := ".kubereel-" + strings.Repeat("a", 32)
+	abandoned := filepath.Join(assets, name)
+	if err := os.WriteFile(abandoned, []byte("partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	published := filepath.Join(assets, "source.mp4")
+	if err := os.WriteFile(published, []byte("published"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	external := filepath.Join(outside, name)
+	if err := os.WriteFile(external, []byte("preserve"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(assets, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CleanupIncomplete(context.Background(), "projects"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(abandoned); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("temporary file=%v", err)
+	}
+	for _, target := range []string{published, external} {
+		if _, err := os.Stat(target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.CleanupIncomplete(context.Background(), "../outside"); !errors.Is(err, ErrInvalidKey) {
+		t.Fatalf("unsafe cleanup prefix=%v", err)
+	}
+}

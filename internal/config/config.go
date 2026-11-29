@@ -13,6 +13,7 @@ import (
 const (
 	EnvDataDir                  = "DATA_DIR"
 	EnvArtifactMaxBytes         = "ARTIFACT_MAX_BYTES"
+	EnvAssetQuotaBytes          = "ASSET_QUOTA_BYTES"
 	EnvArtifactRetentionSeconds = "ARTIFACT_RETENTION_SECONDS"
 	EnvExecutionMode            = "EXECUTION_MODE"
 	EnvNamespace                = "NAMESPACE"
@@ -63,6 +64,7 @@ type AuthConfig struct {
 type Config struct {
 	Address           string
 	Database          string
+	AssetQuotaBytes   int64
 	ArtifactMaxBytes  int64
 	ArtifactRetention time.Duration
 	Storage           StorageConfig
@@ -76,6 +78,7 @@ func Defaults() Config {
 		Address:          defaultAddress,
 		Database:         defaultDatabasePath,
 		ArtifactMaxBytes: defaultArtifactMaxBytes,
+		AssetQuotaBytes:  5 << 30,
 		Storage: StorageConfig{
 			Type: StorageTypePVC,
 		},
@@ -98,6 +101,13 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.ArtifactMaxBytes = maxBytes
+	cfg.AssetQuotaBytes, err = parseNonNegativeInt64(EnvAssetQuotaBytes, cfg.AssetQuotaBytes)
+	if err != nil {
+		return Config{}, err
+	}
+	if cfg.AssetQuotaBytes < 1 || cfg.AssetQuotaBytes > MaxArtifactBytesLimit {
+		return Config{}, fmt.Errorf("%s must be between 1 and %d", EnvAssetQuotaBytes, MaxArtifactBytesLimit)
+	}
 
 	retention, err := loadArtifactRetention()
 	if err != nil {

@@ -10,7 +10,7 @@ The migration specification and incremental R-series roadmap are in [SPEC.md](SP
 
 ## Migration status
 
-R01 completes the architecture audit. R02 retires external generation adapters, provider management, AI Studio and the VideoProvider installation path. R03 adds owned SQLite projects, draft scenes, immutable metadata revisions, atomic ordering and authenticated management APIs in both execution modes. R04–R26 remain pending. FFmpeg processing, administrator authentication, storage, transitional local-fixture workflows, Kubernetes execution and media UI remain available. See [retirement guidance](docs/retired-generation.md) before upgrading an existing installation.
+R01 completes the architecture audit. R02 retires external generation adapters, provider management, AI Studio and the VideoProvider installation path. R03 adds owned SQLite projects, draft scenes, immutable metadata revisions, atomic ordering and authenticated management APIs in both execution modes. R04 adds validated streaming source uploads, metadata, Range downloads, quota enforcement and safe deletion/recovery. R05–R26 remain pending. FFmpeg processing, administrator authentication, storage, transitional local-fixture workflows, Kubernetes execution and media UI remain available. See [retirement guidance](docs/retired-generation.md) before upgrading an existing installation.
 
 The pre-pivot source is preserved at commit 8653331b8f6fcbd805841dea4e9d08668c31f49b on branch backup/pre-distributed-rendering-2026-11-30. [CHANGELOG.md](CHANGELOG.md) describes historical releases. Existing API and operations documents describe that runtime until their corresponding migration tasks update them.
 
@@ -18,7 +18,7 @@ The pre-pivot source is preserved at commit 8653331b8f6fcbd805841dea4e9d08668c31
 | --- | --- |
 | Safe CPU FFmpeg/FFprobe processing | Existing trim, merge, resize, aspect ratio, audio addition, normalize and MP4 rendering. Extend operations in R05 |
 | Projects, scenes and revision history | SQLite metadata API implemented in R03. Scene media approval/preview and output revision history remain R17 |
-| Uploaded project media | Existing bounded reference-image upload. Streaming video/image/audio/subtitle asset management required in R04 |
+| Uploaded project media | R04 source API validates video/image/audio/subtitle uploads with checksums, quotas, owner guards and recoverable publication |
 | Durable rendering tasks | Existing SQLite prototype and CRD execution tracking. New scene task/attempt state machine required in R07 |
 | Multi-node rendering with a central PVC | Current workers mount PVC or use S3. Task-scoped Artifact API transfers required in R13 |
 | CPU and optional GPU execution | Existing CPU renderer. NVENC scheduling and runtime validation required in R14 |
@@ -123,4 +123,10 @@ The [Project API](docs/project-api.yaml) is available through the existing admin
 
 Append scenes through /api/v1/projects/{id}/scenes with the current project version. A scene edit supplies its expected revision and creates a new immutable specification. Scene mutations increment the project version. Re-fetch that version before replacing the complete scene order. Stale edits return 409, and ownership checks hide foreign projects with 404.
 
-DELETE archives project or scene metadata and keeps prior scene revisions and asset references. Draft scenes can initially have no assets. Project-owned source uploads arrive in R04, and rendering task submission arrives in R07/R08. Metadata revision retrieval is already available through /scenes/{scene}/revisions/{revision}.
+DELETE archives project or scene metadata and keeps prior scene revisions and asset references. Draft scenes can initially have no assets. Project-owned source uploads are available through the R04 asset API, and rendering task submission arrives in R07/R08. Metadata revision retrieval is already available through /scenes/{scene}/revisions/{revision}.
+
+## Project sources
+
+Use the [source Asset API](docs/project-asset-api.yaml) to POST raw file bytes to /api/v1/projects/{id}/assets?name=source.mp4, then list metadata or preview /assets/{asset}/download with HTTP Range support. Only READY sources can be referenced by scene assetIds. The backend validates media locally with FFprobe and checks SHA-256 before publication.
+
+Defaults allow 1 GiB per source, 2 MiB per subtitle, two simultaneous uploads and a 5 GiB global source budget controlled by ASSET_QUOTA_BYTES. Current and historical scene references protect their sources from deletion. See [source storage and recovery](docs/source-assets.md) for supported formats, crash boundaries and preservation behavior.

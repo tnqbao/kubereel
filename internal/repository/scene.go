@@ -94,7 +94,7 @@ func insertSceneRevision(ctx context.Context, tx *sql.Tx, item project.Scene) er
 	}
 	for _, id := range item.Spec.AssetIDs {
 		var exists bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_assets WHERE id=? AND project_id=?)`, id, item.ProjectID).Scan(&exists); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_assets WHERE id=? AND project_id=? AND state='READY')`, id, item.ProjectID).Scan(&exists); err != nil {
 			return fmt.Errorf("check project asset: %w", err)
 		}
 		if !exists {

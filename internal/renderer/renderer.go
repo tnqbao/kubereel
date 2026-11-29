@@ -544,20 +544,26 @@ func (r *Renderer) runCommand(ctx context.Context, binary string, args []string,
 func (r *Renderer) runCommandOutput(ctx context.Context, binary string, args []string, label string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, binary, args...)
 
-	var stdout bytes.Buffer
+	stdout := limitedBuffer{limit: 1 << 20}
 	var stderr limitedBuffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
-	if err == nil {
-		return stdout.Bytes(), nil
-	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	if stdout.overflow {
+		return nil, fmt.Errorf("%s output exceeds metadata limit", label)
+	}
+	if err == nil && stderr.buf.Len() == 0 {
+		return stdout.buf.Bytes(), nil
+	}
 
 	detail := strings.TrimSpace(stderr.String())
+	if err == nil {
+		return nil, fmt.Errorf("%s reported media errors: %s", label, detail)
+	}
 	if detail != "" {
 		return nil, fmt.Errorf("%s: %w: %s", label, err, detail)
 	}
@@ -566,16 +572,24 @@ func (r *Renderer) runCommandOutput(ctx context.Context, binary string, args []s
 }
 
 type limitedBuffer struct {
-	buf bytes.Buffer
+	buf      bytes.Buffer
+	limit    int
+	overflow bool
 }
 
 func (b *limitedBuffer) Write(data []byte) (int, error) {
 	totalLen := len(data)
-	remaining := maxCommandStderr - b.buf.Len()
+	limit := b.limit
+	if limit == 0 {
+		limit = maxCommandStderr
+	}
+	remaining := limit - b.buf.Len()
 	if remaining <= 0 {
+		b.overflow = b.overflow || totalLen > 0
 		return totalLen, nil
 	}
 	if len(data) > remaining {
+		b.overflow = true
 		data = data[:remaining]
 	}
 

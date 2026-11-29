@@ -537,6 +537,29 @@ with urllib.request.urlopen(workspace_get, timeout=10) as response:
     assert json.load(response)['version'] == 2
 print('Persistent project and scene API verified through the control plane')
 
+# Stream a real PNG source through the same backend Artifact API used by the workspace.
+import hashlib, struct, zlib
+
+def png_chunk(kind, payload):
+    return struct.pack('!I', len(payload)) + kind + payload + struct.pack('!I', zlib.crc32(kind + payload) & 0xffffffff)
+png_source = b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', struct.pack('!IIBBBBB', 16, 16, 8, 2, 0, 0, 0))
+png_source += png_chunk(b'IDAT', zlib.compress((b'\x00' + bytes(16 * 3)) * 16)) + png_chunk(b'IEND', b'')
+source_hash = hashlib.sha256(png_source).hexdigest()
+source_upload = urllib.request.Request(
+    base + workspace_path + '/assets?name=source.png', data=png_source,
+    headers={**auth_headers, 'Content-Type': 'application/octet-stream', 'X-Content-SHA256': source_hash}, method='POST',
+)
+with urllib.request.urlopen(source_upload, timeout=15) as response:
+    source_asset = json.load(response)
+    assert response.status == 201 and source_asset['sha256'] == source_hash
+    assert source_asset['media']['streams'][0]['width'] == 16
+source_path = workspace_path + '/assets/' + source_asset['id']
+with urllib.request.urlopen(urllib.request.Request(base + source_path + '/download', headers={**auth_headers, 'Range': 'bytes=0-3'}), timeout=5) as response:
+    assert response.status == 206 and response.read() == png_source[:4]
+with open(sys.argv[2] + '.source-asset', 'w', encoding='utf-8') as output:
+    json.dump({'path': source_path, 'sha256': source_hash}, output)
+print('Streaming project asset upload, media probe and Range preview verified')
+
 # Exercise workflow definition CRUD through real CRD validation and RBAC.
 def workflow_request(method, path='', payload=None, expected=200, headers=auth_headers):
     request = urllib.request.Request(
@@ -1040,7 +1063,7 @@ for attempt in $(seq 1 30); do
 done
 if [ -z "$port" ]; then printf 'post-upgrade port-forward did not become ready\n' >&2; exit 1; fi
 
-python3 - "$port" "$workdir/auth-token" "$workdir/final-video-id" <<'PY'
+python3 - "$port" "$workdir/auth-token" "$workdir/final-video-id" "$workdir/workflow-id.source-asset" <<'PY'
 import json, sys, urllib.parse, urllib.request
 
 base = f'http://127.0.0.1:{sys.argv[1]}'
@@ -1064,6 +1087,14 @@ with urllib.request.urlopen(dl_req, timeout=5) as response:
     data = response.read()
     if len(data) < 24 or data[4:8] != b'ftyp':
         raise RuntimeError('post-upgrade PVC artifact corrupted or missing')
+with open(sys.argv[4], encoding='utf-8') as source:
+    source_asset = json.load(source)
+source_request = urllib.request.Request(base + source_asset['path'] + '/download', headers=headers)
+with urllib.request.urlopen(source_request, timeout=5) as response:
+    import hashlib
+    if hashlib.sha256(response.read()).hexdigest() != source_asset['sha256']:
+        raise RuntimeError('project source asset changed after upgrade')
+print('Helm upgrade preserved project source media and SQLite asset metadata')
 print('Helm upgrade preserved SQLite auth state and PVC video artifacts')
 PY
 

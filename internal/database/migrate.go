@@ -98,6 +98,20 @@ var schemaMigrations = []migration{
             FOREIGN KEY(project_id,asset_id) REFERENCES project_assets(project_id,id)
         );`,
 	},
+	{
+		version: 4,
+		sql: `ALTER TABLE project_assets ADD COLUMN name TEXT NOT NULL DEFAULT '';
+        ALTER TABLE project_assets ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+        ALTER TABLE project_assets ADD COLUMN content_type TEXT NOT NULL DEFAULT '';
+        ALTER TABLE project_assets ADD COLUMN size_bytes INTEGER NOT NULL DEFAULT 0 CHECK(size_bytes>=0);
+        ALTER TABLE project_assets ADD COLUMN sha256 TEXT NOT NULL DEFAULT '';
+        ALTER TABLE project_assets ADD COLUMN media TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(media));
+        ALTER TABLE project_assets ADD COLUMN storage_key TEXT NOT NULL DEFAULT '';
+        ALTER TABLE project_assets ADD COLUMN state TEXT NOT NULL DEFAULT 'UPLOADING' CHECK(state IN ('UPLOADING','READY','DELETING'));
+        ALTER TABLE project_assets ADD COLUMN lease TEXT NOT NULL DEFAULT '';
+        ALTER TABLE project_assets ADD COLUMN created_at TEXT NOT NULL DEFAULT '';
+        CREATE INDEX idx_asset_state ON project_assets(state,id);`,
+	},
 }
 
 // runMigrations applies migrations in order, atomically recording each version with its SQL.

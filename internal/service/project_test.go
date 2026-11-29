@@ -91,7 +91,7 @@ func TestWorkspaceRevisionsOrderingAndOwnership(t *testing.T) {
 	}
 
 	ownAsset := strings.Repeat("a", 32)
-	if _, err = db.ExecContext(ctx, `INSERT INTO project_assets(id,project_id) VALUES(?,?)`, ownAsset, parent.ID); err != nil {
+	if _, err = db.ExecContext(ctx, `INSERT INTO project_assets(id,project_id,state) VALUES(?,?,'READY')`, ownAsset, parent.ID); err != nil {
 		t.Fatal(err)
 	}
 	referenced, err := svc.UpdateScene(ctx, owner, parent.ID, first.ID, 2, project.SceneSpec{Name: "With source", AssetIDs: []string{ownAsset}})

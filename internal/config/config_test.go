@@ -158,7 +158,7 @@ func clearConfigEnv(t *testing.T) {
 
 	for _, envName := range []string{
 		EnvDataDir,
-		EnvArtifactMaxBytes,
+		EnvArtifactMaxBytes, EnvAssetQuotaBytes,
 		EnvArtifactRetentionSeconds,
 		EnvExecutionMode,
 		EnvNamespace,
@@ -185,5 +185,20 @@ func clearConfigEnv(t *testing.T) {
 		EnvWorkerServiceAccount,
 	} {
 		t.Setenv(envName, "")
+	}
+}
+
+func TestAssetQuotaConfiguration(t *testing.T) {
+	clearConfigEnv(t)
+	for _, value := range []string{"0", "-1", "invalid", "9007199254740992"} {
+		t.Setenv(EnvAssetQuotaBytes, value)
+		if _, err := Load(); err == nil {
+			t.Fatalf("accepted asset quota %q", value)
+		}
+	}
+	t.Setenv(EnvAssetQuotaBytes, "1024")
+	cfg, err := Load()
+	if err != nil || cfg.AssetQuotaBytes != 1024 {
+		t.Fatalf("quota=%d err=%v", cfg.AssetQuotaBytes, err)
 	}
 }
