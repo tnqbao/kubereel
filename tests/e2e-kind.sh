@@ -515,6 +515,28 @@ except urllib.error.HTTPError as error:
 else:
     raise RuntimeError('duplicate setup succeeded')
 
+# Project/scene metadata uses SQLite and the same authenticated HTTP entry point.
+workspace_create = urllib.request.Request(
+    base + '/api/v1/projects', data=b'{"spec":{"name":"Rendering workspace"}}',
+    headers={**auth_headers, 'Content-Type': 'application/json'}, method='POST',
+)
+with urllib.request.urlopen(workspace_create, timeout=10) as response:
+    workspace = json.load(response)
+    assert response.status == 201 and workspace['version'] == 1
+workspace_path = '/api/v1/projects/' + workspace['id']
+scene_create = urllib.request.Request(
+    base + workspace_path + '/scenes', data=b'{"version":1,"spec":{"name":"Draft scene"}}',
+    headers={**auth_headers, 'Content-Type': 'application/json'}, method='POST',
+)
+with urllib.request.urlopen(scene_create, timeout=10) as response:
+    scene = json.load(response)
+    assert response.status == 201 and scene['revision'] == 1
+    assert scene['spec']['settings'] == workspace['spec']['settings']
+workspace_get = urllib.request.Request(base + workspace_path, headers=auth_headers)
+with urllib.request.urlopen(workspace_get, timeout=10) as response:
+    assert json.load(response)['version'] == 2
+print('Persistent project and scene API verified through the control plane')
+
 # Exercise workflow definition CRUD through real CRD validation and RBAC.
 def workflow_request(method, path='', payload=None, expected=200, headers=auth_headers):
     request = urllib.request.Request(

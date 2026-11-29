@@ -10,14 +10,14 @@ The migration specification and incremental R-series roadmap are in [SPEC.md](SP
 
 ## Migration status
 
-R01 completes the architecture audit. R02 retires external generation adapters, provider management, AI Studio and the VideoProvider installation path. R03–R26 remain pending. FFmpeg processing, administrator authentication, storage, transitional local-fixture workflows, Kubernetes execution and media UI remain available. See [retirement guidance](docs/retired-generation.md) before upgrading an existing installation.
+R01 completes the architecture audit. R02 retires external generation adapters, provider management, AI Studio and the VideoProvider installation path. R03 adds owned SQLite projects, draft scenes, immutable metadata revisions, atomic ordering and authenticated management APIs in both execution modes. R04–R26 remain pending. FFmpeg processing, administrator authentication, storage, transitional local-fixture workflows, Kubernetes execution and media UI remain available. See [retirement guidance](docs/retired-generation.md) before upgrading an existing installation.
 
 The pre-pivot source is preserved at commit 8653331b8f6fcbd805841dea4e9d08668c31f49b on branch backup/pre-distributed-rendering-2026-11-30. [CHANGELOG.md](CHANGELOG.md) describes historical releases. Existing API and operations documents describe that runtime until their corresponding migration tasks update them.
 
 | Target capability | Current evidence and migration work |
 | --- | --- |
 | Safe CPU FFmpeg/FFprobe processing | Existing trim, merge, resize, aspect ratio, audio addition, normalize and MP4 rendering. Extend operations in R05 |
-| Projects, scenes and revision history | New SQLite domain and contracts required in R03/R17 |
+| Projects, scenes and revision history | SQLite metadata API implemented in R03. Scene media approval/preview and output revision history remain R17 |
 | Uploaded project media | Existing bounded reference-image upload. Streaming video/image/audio/subtitle asset management required in R04 |
 | Durable rendering tasks | Existing SQLite prototype and CRD execution tracking. New scene task/attempt state machine required in R07 |
 | Multi-node rendering with a central PVC | Current workers mount PVC or use S3. Task-scoped Artifact API transfers required in R13 |
@@ -116,3 +116,11 @@ Use deterministic local media and fake Kubernetes clients for automated renderin
 R01 establishes the specification and migration assessment. R02 removes discontinued generation dependencies. R03–R08 build project/scene data, assets and durable CPU rendering. R09–R15 adapt Kubernetes execution, artifact transport and optional GPU/node discovery. R16–R20 complete progress, revisions, recovery, assembly and the workspace. R21–R26 finalize deployment and validate installation, distribution, failure recovery and performance.
 
 Complete one task per request, keep each commit buildable and preserve useful existing code. See the detailed gates and pending statuses in [SPEC.md](SPEC.md).
+
+## Project and scene metadata
+
+The [Project API](docs/project-api.yaml) is available through the existing administrator session or Bearer token in standalone and Kubernetes modes. POST /api/v1/projects with a spec name creates a project with a 1280×720, 16:9, 24 fps preset. PUT replaces a complete project spec using its current version.
+
+Append scenes through /api/v1/projects/{id}/scenes with the current project version. A scene edit supplies its expected revision and creates a new immutable specification. Scene mutations increment the project version. Re-fetch that version before replacing the complete scene order. Stale edits return 409, and ownership checks hide foreign projects with 404.
+
+DELETE archives project or scene metadata and keeps prior scene revisions and asset references. Draft scenes can initially have no assets. Project-owned source uploads arrive in R04, and rendering task submission arrives in R07/R08. Metadata revision retrieval is already available through /scenes/{scene}/revisions/{revision}.

@@ -48,6 +48,56 @@ var schemaMigrations = []migration{
 		CREATE INDEX idx_auth_tokens_user_id ON auth_tokens(user_id);
 		CREATE INDEX idx_auth_tokens_expires_at ON auth_tokens(expires_at);`,
 	},
+	{
+		version: 3,
+		sql: `CREATE TABLE projects (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES users(id),
+            spec TEXT NOT NULL CHECK(json_valid(spec)),
+            version INTEGER NOT NULL DEFAULT 1 CHECK(version>0),
+            deleted_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_projects_owner ON projects(owner_id,id);
+        CREATE TABLE project_assets (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id),
+            UNIQUE(project_id,id)
+        );
+        CREATE TABLE scenes (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id),
+            position INTEGER NOT NULL CHECK(position>=0),
+            revision INTEGER NOT NULL CHECK(revision>0),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            deleted_at TEXT,
+            UNIQUE(id,project_id)
+        );
+        CREATE UNIQUE INDEX idx_scene_position ON scenes(project_id,position) WHERE deleted_at IS NULL;
+        CREATE TABLE scene_revisions (
+            scene_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            revision INTEGER NOT NULL CHECK(revision>0),
+            spec TEXT NOT NULL CHECK(json_valid(spec)),
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(scene_id,revision),
+            UNIQUE(scene_id,project_id,revision),
+            FOREIGN KEY(scene_id,project_id) REFERENCES scenes(id,project_id)
+        );
+        CREATE TRIGGER scene_revision_immutable BEFORE UPDATE ON scene_revisions
+        BEGIN SELECT RAISE(ABORT, 'scene revisions are immutable'); END;
+        CREATE TABLE scene_asset_refs (
+            scene_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            asset_id TEXT NOT NULL,
+            PRIMARY KEY(scene_id,revision,asset_id),
+            FOREIGN KEY(scene_id,project_id,revision) REFERENCES scene_revisions(scene_id,project_id,revision),
+            FOREIGN KEY(project_id,asset_id) REFERENCES project_assets(project_id,id)
+        );`,
+	},
 }
 
 // runMigrations applies migrations in order, atomically recording each version with its SQL.

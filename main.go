@@ -156,6 +156,7 @@ func runServer(ctx context.Context, cfg config.Config) (runErr error) {
 	}
 
 	router := newBaseEcho(db)
+	(controller.ProjectController{Service: service.NewProjects(repository.NewProjectRepository(db))}).Register(router, middleware.RequireAPIAuth(authSvc))
 	router.GET("/metrics", echo.WrapHandler(metrics.Handler()), middleware.RequireAPIAuth(authSvc))
 	webAuth := web.AuthController{Service: authSvc}
 	if operator != nil {
