@@ -140,3 +140,5 @@ R07 adds the [durable rendering lifecycle](docs/render-task-lifecycle.md): SQLit
 R08 enables [standalone CPU scene rendering](docs/standalone-rendering.md) from uploaded assets through the authenticated API. A bounded in-process pool persists status and validated output; Kubernetes scene execution remains R09–R13. `RENDER_CONCURRENCY` defaults to 2.
 
 R09 adds the [namespace-scoped Kubernetes rendering client](docs/kubernetes-rendering-clients.md) with bounded Job/Pod availability checks. Scene Job creation, reconciliation and HTTP artifact transport remain R10–R13.
+
+R10 adds [isolated rendering Job creation](docs/kubernetes-rendering-jobs.md) with deterministic task/attempt identities, resource limits, immutable specs and local scratch. An actual CPU fixture Job has passed on Kind without a worker PVC. Production scene dispatch still awaits R11–R13.

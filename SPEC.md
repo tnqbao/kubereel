@@ -2,7 +2,7 @@
 
 - Version 3.0.0
 - Updated 2026-11-30
-- Status Kubernetes execution foundation, R09
+- Status Kubernetes execution foundation, R10
 - Baseline v0.1.3 at 8653331b8f6fcbd805841dea4e9d08668c31f49b
 
 ## 1. Product vision
@@ -220,7 +220,7 @@ These references establish existing architectural patterns. KubeReel combines Ku
 
 ## 17. Incremental roadmap
 
-R01–R09 are complete. Existing implementation is reusable groundwork. R10–R26 remain pending until their rendering-specific requirements and tests pass. Existing F-series commits preserve historical functionality and test results rather than completion evidence for the new roadmap.
+R01–R10 are complete. Existing implementation is reusable groundwork. R11–R26 remain pending until their rendering-specific requirements and tests pass. Existing F-series commits preserve historical functionality and test results rather than completion evidence for the new roadmap.
 
 | Task | Deliverable and completion gate | Current status |
 | --- | --- | --- |
@@ -233,7 +233,7 @@ R01–R09 are complete. Existing implementation is reusable groundwork. R10–R2
 | R07 | Durable SQLite task/attempt state machine, snapshots, publication crash recovery and transition tests | Complete |
 | R08 | Standalone CPU task execution with bounded concurrency and persisted results using uploaded media | Complete |
 | R09 | Adapt client-go bootstrap/in-cluster config for SQLite-owned rendering tasks, scoped clients and availability errors | Complete |
-| R10 | Deterministic scene/attempt Jobs with limits, labels, deadlines, least privilege and local scratch, tested against Kubernetes | Pending, Job builder reuse |
+| R10 | Deterministic scene/attempt Jobs with limits, labels, deadlines, least privilege and local scratch, tested against Kubernetes | Complete |
 | R11 | Reconcile task records with Jobs/Pods, watch recovery, assignment, startup recovery and duplicate prevention | Pending, reconciler reuse |
 | R12 | Submit independent scene batches through shared admission, verify ready work advances as capacity frees, prepare cross-node integration | Pending |
 | R13 | Task-scoped streaming Artifact API transport and runner integration, fenced/idempotent uploads, eliminate worker PVC/S3 binding, verify multi-node CPU rendering | Pending |
