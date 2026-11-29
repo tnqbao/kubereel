@@ -25,6 +25,15 @@ docker run --rm --entrypoint /bin/sh "$image" -eu -c '
     kubereel render --input /data/render.json --output /data/rendered.mp4
     test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of csv=p=0 /data/rendered.mp4)" = "h264,720,1280"
 
+    test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+    ffmpeg -v error -f lavfi -i color=c=black:s=320x240:r=24:d=1 -f lavfi -i sine=frequency=440:duration=1 -threads 1 -c:v libx264 -c:a aac -shortest /data/source.mp4
+    ffmpeg -v error -f lavfi -i sine=frequency=880:duration=0.2 /data/music.wav
+    ffmpeg -v error -f lavfi -i color=c=red:s=16x16 -frames:v 1 -threads 1 /data/logo.png
+    printf "1\n00:00:00,000 --> 00:00:01,000\nKubeReel\n" > /data/captions.srt
+    printf "%s\n" '\''{"operation":"render_mp4","inputs":["source.mp4"],"fps":24,"preset":"balanced","audioInput":"music.wav","audioMode":"mix","loopAudio":true,"subtitleInput":"captions.srt","overlay":{"input":"logo.png","x":16,"y":16,"width":32,"height":32}}'\'' > /data/composition.json
+    kubereel render --input /data/composition.json --output /data/composed.mp4
+    test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of csv=p=0 /data/composed.mp4)" = "h264,320,240"
+
     kubereel serve &
     server=$!
     trap '\''kill "$server" 2>/dev/null || true'\'' EXIT
