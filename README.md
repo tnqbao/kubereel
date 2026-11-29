@@ -138,3 +138,5 @@ The [immutable render task runner](docs/render-task-runner.md) accepts `kubereel
 R07 adds the [durable rendering lifecycle](docs/render-task-lifecycle.md): SQLite task/attempt snapshots, fenced transitions and crash-safe output publication. Standalone scene submission and execution remain R08; Kubernetes scene Jobs and task-scoped HTTP transfers remain R09–R13.
 
 R08 enables [standalone CPU scene rendering](docs/standalone-rendering.md) from uploaded assets through the authenticated API. A bounded in-process pool persists status and validated output; Kubernetes scene execution remains R09–R13. `RENDER_CONCURRENCY` defaults to 2.
+
+R09 adds the [namespace-scoped Kubernetes rendering client](docs/kubernetes-rendering-clients.md) with bounded Job/Pod availability checks. Scene Job creation, reconciliation and HTTP artifact transport remain R10–R13.

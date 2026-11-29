@@ -143,14 +143,9 @@ func newClusterClients(namespace string) (clusterClients, error) {
 		return clusterClients{}, fmt.Errorf("configure Kubernetes client: %w", err)
 	}
 
-	batchClient, err := batchclient.NewForConfig(restCfg)
+	rendering, err := NewRenderClients(restCfg, namespace)
 	if err != nil {
-		return clusterClients{}, fmt.Errorf("create Kubernetes batch client: %w", err)
-	}
-
-	coreClient, err := coreclient.NewForConfig(restCfg)
-	if err != nil {
-		return clusterClients{}, fmt.Errorf("create Kubernetes core client: %w", err)
+		return clusterClients{}, err
 	}
 
 	dynamicClient, err := dynamic.NewForConfig(restCfg)
@@ -160,8 +155,8 @@ func newClusterClients(namespace string) (clusterClients, error) {
 
 	return clusterClients{
 		workflows: dynamicClient.Resource(repository.VideoWorkflowResource()).Namespace(namespace),
-		jobs:      batchClient.Jobs(namespace),
-		core:      coreClient,
+		jobs:      rendering.Jobs,
+		core:      rendering.core,
 		runs:      dynamicClient.Resource(VideoRunResource()).Namespace(namespace),
 	}, nil
 }
@@ -170,8 +165,9 @@ func verifyClusterAccess(ctx context.Context, clients clusterClients, namespace 
 	probeCtx, cancel := context.WithTimeout(ctx, clusterProbeTimeout)
 	defer cancel()
 
-	if _, err := clients.jobs.List(probeCtx, metav1.ListOptions{Limit: 1}); err != nil {
-		return fmt.Errorf("verify Kubernetes job access: %w", err)
+	rendering := &RenderClients{Jobs: clients.jobs, Pods: clients.core.Pods(namespace), namespace: namespace}
+	if err := rendering.CheckAvailability(probeCtx); err != nil {
+		return err
 	}
 
 	if _, err := clients.runs.List(probeCtx, metav1.ListOptions{Limit: 1}); err != nil {
