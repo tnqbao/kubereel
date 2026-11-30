@@ -1,0 +1,50 @@
+openapi: 3.0.3
+info:
+  title: KubeReel Workspace Capabilities
+  version: 1.0.0
+servers:
+  - url: /api/v1
+paths:
+  /workspace:
+    get:
+      summary: Read authenticated production workspace capabilities.
+      description: Rendering is currently available only in standalone mode with an output limit of at least 1024 bytes.
+      security:
+        - bearer: []
+        - session: []
+      responses:
+        '200':
+          description: Current runtime capabilities. Contains no credentials.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [executionMode, canRender, maxUploadBytes, renderConcurrency]
+                properties:
+                  executionMode:
+                    type: string
+                    enum: [standalone, kubernetes]
+                  canRender:
+                    type: boolean
+                  maxUploadBytes:
+                    type: integer
+                    format: int64
+                  renderConcurrency:
+                    type: integer
+                    description: Standalone pool concurrency, not a Kubernetes node count.
+        '401':
+          description: Authentication required.
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+    session:
+      type: apiKey
+      in: cookie
+      name: kubereel_session

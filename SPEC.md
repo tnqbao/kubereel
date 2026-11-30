@@ -2,7 +2,7 @@
 
 - Version 3.0.0
 - Updated 2026-11-30
-- Status Kubernetes execution foundation, R11
+- Status R11 foundation and R20a production workspace slice
 - Baseline v0.1.3 at 8653331b8f6fcbd805841dea4e9d08668c31f49b
 
 ## 1. Product vision
@@ -220,7 +220,7 @@ These references establish existing architectural patterns. KubeReel combines Ku
 
 ## 17. Incremental roadmap
 
-R01–R11 are complete. Existing implementation is reusable groundwork. R12–R26 remain pending until their rendering-specific requirements and tests pass. Existing F-series commits preserve historical functionality and test results rather than completion evidence for the new roadmap.
+R01–R11 are complete. Existing implementation is reusable groundwork. R12–R26 remain pending until their rendering-specific requirements and tests pass. R20a is an early workspace slice prioritized to expose existing project, asset, scene and standalone rendering APIs; it does not complete R20 or advance the intervening backend tasks. Existing F-series commits preserve historical functionality and test results rather than completion evidence for the new roadmap.
 
 | Task | Deliverable and completion gate | Current status |
 | --- | --- | --- |
@@ -243,7 +243,8 @@ R01–R11 are complete. Existing implementation is reusable groundwork. R12–R2
 | R17 | Scene preview, approved output pointers and revision history that survives failed re-renders | Pending, media UI reuse |
 | R18 | End-to-end retry/cancel/node-loss recovery, stale-result fencing, cleanup and bounded failure policies | Pending, reusable failure patterns |
 | R19 | Immutable ordered assembly, compatible stream copy, explicit normalization, project audio/subtitles and export publication | Pending, FFmpeg concat reuse |
-| R20 | Complete Projects/Assets/Scenes/Exports workspace, Render Queue, Cluster and Settings through REST API | Pending, frontend reuse |
+| R20a | Early production workspace: Projects, streamed source uploads, ordered scene editing, source/output preview, standalone scene submission, queue and account settings | Complete; existing R03–R08 APIs, authenticated in both execution modes |
+| R20 | Complete Projects/Assets/Scenes/Exports workspace, Render Queue, Cluster and Settings through REST API | Partial via R20a; assembly, cluster view, approval/history, retries/cancellation and real-time progress await their backend tasks |
 | R21 | Finalize control-plane/runner packaging, supported architecture/codec matrix and Docker development smoke tests | Pending |
 | R22 | Update Helm/RBAC/NetworkPolicy for artifact transfers and optional node discovery, retire obsolete CRD/provider installation paths | Pending, Helm reuse |
 | R23 | Fresh CPU Helm install and upgrade/backup/restore validation with uploaded media, one permanent application container and temporary render Jobs | Pending |

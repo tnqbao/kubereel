@@ -26,9 +26,9 @@ func (ctrl SystemController) Register(e *echo.Echo) {
 	e.HEAD("/readyz", ctrl.Readiness)
 }
 
-// RedirectRoot redirects the root path to the workflows view.
+// RedirectRoot redirects the root path to the production workspace.
 func (ctrl SystemController) RedirectRoot(c echo.Context) error {
-	return c.Redirect(http.StatusSeeOther, "/workflows")
+	return c.Redirect(http.StatusSeeOther, web.DashboardPath)
 }
 
 // Health reports liveness without external checks.

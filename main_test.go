@@ -345,8 +345,8 @@ func TestEmbeddedAssets(t *testing.T) {
 
 	home := httptest.NewRecorder()
 	handler.ServeHTTP(home, httptest.NewRequest(http.MethodGet, "/", nil))
-	if got := home.Header().Get("Location"); got != "/workflows" {
-		t.Errorf("home redirect = %q, want /workflows", got)
+	if got := home.Header().Get("Location"); got != web.DashboardPath {
+		t.Errorf("home redirect = %q, want /dashboard", got)
 	}
 
 	stylesheet := httptest.NewRecorder()
@@ -458,6 +458,13 @@ func TestStandaloneServerRequiresSetupAndAuthentication(t *testing.T) {
 	router.ServeHTTP(authed, authedReq)
 	if authed.Code != http.StatusServiceUnavailable {
 		t.Fatalf("authenticated standalone /workflows = %d, want 503", authed.Code)
+	}
+	dashboardRequest := httptest.NewRequest(http.MethodGet, web.DashboardPath, nil)
+	dashboardRequest.AddCookie(&http.Cookie{Name: service.SessionCookieName, Value: issued.Token})
+	dashboardResponse := httptest.NewRecorder()
+	router.ServeHTTP(dashboardResponse, dashboardRequest)
+	if dashboardResponse.Code != http.StatusOK || !strings.Contains(dashboardResponse.Body.String(), "dashboard-static") {
+		t.Fatal("standalone production dashboard is unavailable")
 	}
 }
 

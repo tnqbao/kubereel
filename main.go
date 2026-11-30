@@ -184,9 +184,9 @@ func runServer(ctx context.Context, cfg config.Config) (runErr error) {
 	(controller.ProjectAssetController{Service: assetSvc, MaxBytes: cfg.ArtifactMaxBytes}).Register(router, middleware.RequireAPIAuth(authSvc))
 	(controller.SceneRenderController{Service: renderSvc}).Register(router, middleware.RequireAPIAuth(authSvc))
 	router.GET("/metrics", echo.WrapHandler(metrics.Handler()), middleware.RequireAPIAuth(authSvc))
-	webAuth := web.AuthController{Service: authSvc}
+	(controller.WorkspaceController{Kubernetes: cfg.Kubernetes.Enabled, MaxUploadBytes: cfg.ArtifactMaxBytes, RenderConcurrency: cfg.RenderConcurrency}).Register(router, middleware.RequireAPIAuth(authSvc))
+	webAuth := web.AuthController{Service: authSvc, HomePath: web.DashboardPath}
 	if operator != nil {
-		webAuth.HomePath = web.DashboardPath
 		registerClusterControllers(router, authSvc, workflowSvc, providerSvc, service.NewWorkflowDefinitions(operator.WorkflowDefinitions),
 			service.NewExecutions(operator.ExecutionRepository, operator.WorkflowDefinitions),
 			service.NewArtifacts(operator.ExecutionRepository, artifacts), operator.Schedules)
@@ -237,6 +237,7 @@ func registerClusterControllers(
 }
 
 func registerStandaloneControllers(e *echo.Echo, auth *service.AuthService) {
+	web.RegisterDashboard(e, auth)
 	(controller.AuthController{Service: auth}).Register(e)
 	e.GET("/workflows", func(c echo.Context) error {
 		return c.String(http.StatusServiceUnavailable, "Mock workflows require Kubernetes mode\n")

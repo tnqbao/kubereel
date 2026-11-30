@@ -10,19 +10,19 @@ The migration specification and incremental R-series roadmap are in [SPEC.md](SP
 
 ## Migration status
 
-R01 completes the architecture audit. R02 retires external generation adapters, provider management, AI Studio and the VideoProvider installation path. R03 adds owned SQLite projects, draft scenes, immutable metadata revisions, atomic ordering and authenticated management APIs in both execution modes. R04 adds validated streaming source uploads, metadata, Range downloads, quota enforcement and safe deletion/recovery. R05–R26 remain pending. FFmpeg processing, administrator authentication, storage, transitional local-fixture workflows, Kubernetes execution and media UI remain available. See [retirement guidance](docs/retired-generation.md) before upgrading an existing installation.
+R01–R11 implement the migration foundation: project/scene metadata, streamed source assets, CPU rendering, durable tasks, standalone execution and Kubernetes Job construction/reconciliation. R20a exposes the new production workspace using those working APIs. Kubernetes scene dispatch and task-scoped HTTP transfers remain R12–R13. Full distributed rendering, exports and the remaining roadmap are not yet complete. See [retirement guidance](docs/retired-generation.md) before upgrading an existing installation.
 
 The pre-pivot source is preserved at commit 8653331b8f6fcbd805841dea4e9d08668c31f49b on branch backup/pre-distributed-rendering-2026-11-30. [CHANGELOG.md](CHANGELOG.md) describes historical releases. Existing API and operations documents describe that runtime until their corresponding migration tasks update them.
 
 | Target capability | Current evidence and migration work |
 | --- | --- |
-| Safe CPU FFmpeg/FFprobe processing | Existing trim, merge, resize, aspect ratio, audio addition, normalize and MP4 rendering. Extend operations in R05 |
+| Safe CPU FFmpeg/FFprobe processing | Existing trim, merge, resize, aspect ratio, audio addition, normalize and MP4 rendering. Mixing, subtitles, overlays and still images added in R05 |
 | Projects, scenes and revision history | SQLite metadata API implemented in R03. Scene media approval/preview and output revision history remain R17 |
 | Uploaded project media | R04 source API validates video/image/audio/subtitle uploads with checksums, quotas, owner guards and recoverable publication |
-| Durable rendering tasks | Existing SQLite prototype and CRD execution tracking. New scene task/attempt state machine required in R07 |
+| Durable rendering tasks | SQLite scene tasks, immutable snapshots and fenced publication implemented in R07/R08 |
 | Multi-node rendering with a central PVC | Current workers mount PVC or use S3. Task-scoped Artifact API transfers required in R13 |
 | CPU and optional GPU execution | Existing CPU renderer. NVENC scheduling and runtime validation required in R14 |
-| Creative workspace | Reuse React dashboard, editor and media components. Project workflow completed in R20 |
+| Creative workspace | R20a provides Projects/Assets/Scenes, preview and Render Queue. Full workspace completion remains R20 |
 | Installation and measured scaling | Adapt current Docker/Helm in R21/R22 and validate the new contract in R23–R26 |
 
 ## Target architecture
@@ -58,7 +58,7 @@ helm install kubereel ./charts/kubereel --namespace kubereel --create-namespace
 kubectl -n kubereel port-forward service/kubereel-kubereel 8080:8080
 ```
 
-Open http://localhost:8080 and complete administrator setup. The existing UI offers transitional workflows, execution history, media and settings. The project-and-scene workspace becomes available through the R-series tasks. Helm currently uses pinned v0.1.3 image defaults. Packaging updates will publish images for the new rendering runtime.
+Open http://localhost:8080 and complete administrator setup. The current-source UI opens Projects, with source uploads, scene editing, preview, Render Queue and account settings. Kubernetes scene rendering is disabled pending R12–R13. See [workspace usage and limits](docs/production-workspace.md). Helm currently uses pinned v0.1.3 image defaults. Packaging updates will publish images for the new rendering runtime.
 
 The historical release remains available through the OCI chart.
 
@@ -71,14 +71,14 @@ For existing deployments, review [Helm lifecycle operations](docs/helm-operation
 
 ## Local development
 
-The existing commands are serve, worker and render. The worker command currently executes generation workflows and is scheduled for retirement. Reuse the render command for the new task runner. Standalone scene task execution is planned for R08.
+Use serve for the embedded workspace and render for immutable local task specifications. The transitional worker command serves legacy fixture workflows and is scheduled for retirement. Standalone CPU scene execution is implemented in R08.
 
 ```sh
 DATA_DIR=./data go run . serve
 docker compose up --build
 ```
 
-Current standalone serve exposes authentication and system routes while workflow execution requires Kubernetes mode. The render CLI already processes validated local media specifications. Target standalone rendering will reuse the CPU engine and bounded task lifecycle.
+Standalone serve exposes the authenticated production workspace and a bounded CPU rendering pool. Create a project, upload media, add a scene and select Render scene. Direct host execution requires FFmpeg and FFprobe; the Docker image includes them. Standalone mode does not distribute work across nodes.
 
 After editing frontend source, use Node.js 24 to rebuild and commit the embedded bundle with the source changes.
 
@@ -123,7 +123,7 @@ The [Project API](docs/project-api.yaml) is available through the existing admin
 
 Append scenes through /api/v1/projects/{id}/scenes with the current project version. A scene edit supplies its expected revision and creates a new immutable specification. Scene mutations increment the project version. Re-fetch that version before replacing the complete scene order. Stale edits return 409, and ownership checks hide foreign projects with 404.
 
-DELETE archives project or scene metadata and keeps prior scene revisions and asset references. Draft scenes can initially have no assets. Project-owned source uploads are available through the R04 asset API, and rendering task submission arrives in R07/R08. Metadata revision retrieval is already available through /scenes/{scene}/revisions/{revision}.
+DELETE archives project or scene metadata and keeps prior scene revisions and asset references. Draft scenes can initially have no assets. Project-owned source uploads are available through the R04 asset API, and rendering task submission is available in standalone mode through R08. Metadata revision retrieval is already available through /scenes/{scene}/revisions/{revision}.
 
 ## Project sources
 
@@ -131,11 +131,11 @@ Use the [source Asset API](docs/project-asset-api.yaml) to POST raw file bytes t
 
 Defaults allow 1 GiB per source, 2 MiB per subtitle, two simultaneous uploads and a 5 GiB global source budget controlled by ASSET_QUOTA_BYTES. Current and historical scene references protect their sources from deletion. See [source storage and recovery](docs/source-assets.md) for supported formats, crash boundaries and preservation behavior.
 
-CPU rendering operations, presets, composition settings and limits are documented in [CPU rendering](docs/cpu-rendering.md). R05 adds background mixing, burned subtitles, logo overlays and still-image scenes to the existing renderer. Task submission and the production workspace remain on the roadmap.
+CPU rendering operations, presets, composition settings and limits are documented in [CPU rendering](docs/cpu-rendering.md). R05 adds background mixing, burned subtitles, logo overlays and still-image scenes to the existing renderer. R08 task submission and the R20a workspace expose basic scene rendering; advanced composition remains available through the API.
 
 The [immutable render task runner](docs/render-task-runner.md) accepts `kubereel render --task PATH`, verifies source integrity, applies bounded CPU rendering and emits the published output digest. The same image contains the control plane and runner; distributed task transport remains pending R13.
 
-R07 adds the [durable rendering lifecycle](docs/render-task-lifecycle.md): SQLite task/attempt snapshots, fenced transitions and crash-safe output publication. Standalone scene submission and execution remain R08; Kubernetes scene Jobs and task-scoped HTTP transfers remain R09–R13.
+R07 adds the [durable rendering lifecycle](docs/render-task-lifecycle.md): SQLite task/attempt snapshots, fenced transitions and crash-safe output publication. Standalone scene submission and execution are implemented in R08; Kubernetes scene Jobs and task-scoped HTTP transfers remain R09–R13.
 
 R08 enables [standalone CPU scene rendering](docs/standalone-rendering.md) from uploaded assets through the authenticated API. A bounded in-process pool persists status and validated output; Kubernetes scene execution remains R09–R13. `RENDER_CONCURRENCY` defaults to 2.
 
@@ -144,3 +144,5 @@ R09 adds the [namespace-scoped Kubernetes rendering client](docs/kubernetes-rend
 R10 adds [isolated rendering Job creation](docs/kubernetes-rendering-jobs.md) with deterministic task/attempt identities, resource limits, immutable specs and local scratch. An actual CPU fixture Job has passed on Kind without a worker PVC. Production scene dispatch still awaits R11–R13.
 
 R11 adds [SQLite rendering reconciliation](docs/rendering-reconciliation.md): Job/Pod identity, node assignment, bounded watch recovery and publication-aware completion. Job admission and worker HTTP transfer remain R12–R13.
+
+R20a adds the [production workspace](docs/production-workspace.md). It replaces the fixture workflow editor as the default landing page, with working project/asset/scene actions and standalone CPU rendering. Queue polling is transitional; exports, cluster discovery, approval/history and retry/cancellation actions remain pending.

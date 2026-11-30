@@ -19,14 +19,17 @@ export async function request<T>(
   const headers = new Headers({ Accept: 'application/json' })
   if (method !== 'GET') headers.set('X-CSRF-Token', csrfToken)
   if (options.body !== undefined)
-    headers.set('Content-Type', 'application/json')
+    headers.set(
+      'Content-Type',
+      options.body instanceof File ? 'application/octet-stream' : 'application/json',
+    )
   const response = await fetch(apiRoot + path, {
     method,
     headers,
     signal: options.signal,
     credentials: 'same-origin',
     body:
-      typeof options.body === 'string'
+      options.body instanceof File || typeof options.body === 'string'
         ? options.body
         : JSON.stringify(options.body),
   })
