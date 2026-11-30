@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 
+	"github.com/tnqbao/kubereel/internal/config"
 	"github.com/tnqbao/kubereel/internal/workflow"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -26,14 +27,21 @@ type savedJobConfig struct {
 	Claim                    string            `json:"claim"`
 	Instance                 string            `json:"instance"`
 	SharedStorage            *bool             `json:"sharedStorage"`
+	StorageType              string            `json:"storageType"`
+	S3Bucket                 string            `json:"s3Bucket"`
+	S3Region                 string            `json:"s3Region"`
+	S3Prefix                 string            `json:"s3Prefix"`
+	S3Endpoint               string            `json:"s3Endpoint"`
+	S3ForcePathStyle         *bool             `json:"s3ForcePathStyle"`
+	S3SecretName             *string           `json:"s3SecretName"`
+	S3AccessKeyIDKey         *string           `json:"s3AccessKeyIDKey"`
+	S3SecretAccessKeyKey     *string           `json:"s3SecretAccessKeyKey"`
+	WorkerServiceAccount     string            `json:"workerServiceAccount"`
 	PullPolicy               corev1.PullPolicy `json:"pullPolicy"`
 	TTLSeconds               *int32            `json:"ttlSeconds"`
 	ArtifactMaxBytes         *int64            `json:"artifactMaxBytes"`
 	ArtifactRetentionSeconds *int64            `json:"artifactRetentionSeconds"`
 	ProviderName             string            `json:"providerName"`
-	SecretName               *string           `json:"secretName"`
-	SecretKey                *string           `json:"secretKey"`
-	ProviderTimeoutSeconds   *int64            `json:"providerTimeoutSeconds"`
 }
 
 func countActiveVideoRunJobs(ctx context.Context, jobs Jobs, instance string) (int, error) {
@@ -55,51 +63,51 @@ func countActiveVideoRunJobs(ctx context.Context, jobs Jobs, instance string) (i
 	return activeCount, nil
 }
 
-func countActiveProviderJobs(ctx context.Context, jobs Jobs, instance, providerName string) (int, error) {
-	selector := "kubereel.io/instance=" + instance + ",kubereel.io/provider=" + providerName
-
-	list, err := jobs.List(ctx, metav1.ListOptions{LabelSelector: selector})
-	if err != nil {
-		return 0, fmt.Errorf("list provider jobs: %w", err)
-	}
-
-	activeCount := 0
-	for i := range list.Items {
-		if isJobTerminal(&list.Items[i]) {
-			continue
-		}
-		activeCount++
-	}
-
-	return activeCount, nil
-}
-
 func jobConfigStatus(cfg JobConfig, job *batchv1.Job) map[string]interface{} {
 	status := map[string]interface{}{
 		"image":         cfg.Image,
-		"claim":         cfg.Claim,
 		"instance":      cfg.Instance,
 		"sharedStorage": cfg.SharedStorage,
 		"pullPolicy":    string(job.Spec.Template.Spec.Containers[0].ImagePullPolicy),
 		"ttlSeconds":    int64(*job.Spec.TTLSecondsAfterFinished),
 	}
 
+	if cfg.Claim != "" {
+		status["claim"] = cfg.Claim
+	}
+	if cfg.WorkerServiceAccount != "" {
+		status["workerServiceAccount"] = cfg.WorkerServiceAccount
+	}
+	if cfg.S3 != nil {
+		recordS3JobStatus(status, cfg.S3)
+	}
 	if cfg.Artifacts != nil {
 		status["artifactMaxBytes"] = cfg.Artifacts.MaxBytes
 		status["artifactRetentionSeconds"] = cfg.Artifacts.RetentionSeconds
 	}
-	if cfg.ProviderName != "" {
-		status["providerName"] = cfg.ProviderName
-	}
-	if cfg.ProviderSecret != nil {
-		status["secretName"] = cfg.ProviderSecret.Name
-		status["secretKey"] = cfg.ProviderSecret.Key
-	}
-	if cfg.ProviderTimeoutSeconds > 0 {
-		status["providerTimeoutSeconds"] = cfg.ProviderTimeoutSeconds
-	}
 
 	return status
+}
+
+func recordS3JobStatus(status map[string]interface{}, s3Cfg *S3JobConfig) {
+	status["storageType"] = config.StorageTypeS3
+	status["s3Bucket"] = s3Cfg.Bucket
+	status["s3Region"] = s3Cfg.Region
+
+	if s3Cfg.Prefix != "" {
+		status["s3Prefix"] = s3Cfg.Prefix
+	}
+	if s3Cfg.Endpoint != "" {
+		status["s3Endpoint"] = s3Cfg.Endpoint
+	}
+	if s3Cfg.ForcePathStyle {
+		status["s3ForcePathStyle"] = true
+	}
+	if s3Cfg.Credentials != nil {
+		status["s3SecretName"] = s3Cfg.Credentials.Name
+		status["s3AccessKeyIDKey"] = s3Cfg.Credentials.AccessKeyIDKey
+		status["s3SecretAccessKeyKey"] = s3Cfg.Credentials.SecretAccessKeyKey
+	}
 }
 
 func recordedJobConfig(stepEntry map[string]interface{}, fallback JobConfig) (JobConfig, error) {
@@ -134,11 +142,14 @@ func decodeSavedJobConfig(stored map[string]interface{}) (savedJobConfig, error)
 }
 
 func buildJobConfigFromSaved(saved savedJobConfig) (JobConfig, error) {
-	if saved.Image == "" || saved.Claim == "" || saved.Instance == "" || saved.SharedStorage == nil || saved.TTLSeconds == nil {
+	if saved.ProviderName != "" {
+		return JobConfig{}, fmt.Errorf("external generation jobs have been retired")
+	}
+	if saved.Image == "" || saved.Instance == "" || saved.SharedStorage == nil || saved.TTLSeconds == nil {
 		return JobConfig{}, fmt.Errorf("recorded Job configuration is incomplete")
 	}
 
-	if *saved.TTLSeconds < 0 || !isValidPullPolicy(saved.PullPolicy) {
+	if *saved.TTLSeconds < 0 || !isValidPullPolicy(saved.PullPolicy) || !isValidServiceAccountName(saved.WorkerServiceAccount) {
 		return JobConfig{}, fmt.Errorf("recorded Job configuration is invalid")
 	}
 
@@ -146,8 +157,14 @@ func buildJobConfigFromSaved(saved savedJobConfig) (JobConfig, error) {
 		return JobConfig{}, fmt.Errorf("recorded artifact configuration is incomplete")
 	}
 
-	if (saved.SecretName == nil) != (saved.SecretKey == nil) {
-		return JobConfig{}, fmt.Errorf("recorded secret configuration is incomplete")
+	s3Cfg, err := buildSavedS3JobConfig(saved)
+	if err != nil {
+		return JobConfig{}, err
+	}
+
+	normalizedS3, err := validateJobStorageBinding(saved.Claim, s3Cfg)
+	if err != nil {
+		return JobConfig{}, fmt.Errorf("recorded storage configuration is invalid: %w", err)
 	}
 
 	cfg := JobConfig{
@@ -155,9 +172,10 @@ func buildJobConfigFromSaved(saved savedJobConfig) (JobConfig, error) {
 		Claim:                   saved.Claim,
 		Instance:                saved.Instance,
 		SharedStorage:           *saved.SharedStorage,
+		S3:                      normalizedS3,
+		WorkerServiceAccount:    saved.WorkerServiceAccount,
 		PullPolicy:              saved.PullPolicy,
 		TTLSecondsAfterFinished: saved.TTLSeconds,
-		ProviderName:            saved.ProviderName,
 	}
 
 	if saved.ArtifactMaxBytes != nil {
@@ -167,22 +185,42 @@ func buildJobConfigFromSaved(saved savedJobConfig) (JobConfig, error) {
 		}
 	}
 
-	if saved.SecretName != nil {
-		cfg.ProviderSecret = &SecretKeyRef{
-			Name: *saved.SecretName,
-			Key:  *saved.SecretKey,
-		}
-	}
-
-	if saved.ProviderTimeoutSeconds != nil {
-		cfg.ProviderTimeoutSeconds = *saved.ProviderTimeoutSeconds
-	}
-
-	if !isValidArtifactConfig(cfg.Artifacts) || !isValidProviderBinding(cfg) {
+	if !isValidArtifactConfig(cfg.Artifacts) {
 		return JobConfig{}, fmt.Errorf("recorded job configuration is invalid")
 	}
 
 	return cfg, nil
+}
+
+func buildSavedS3JobConfig(saved savedJobConfig) (*S3JobConfig, error) {
+	if saved.StorageType == "" || saved.StorageType == config.StorageTypePVC {
+		return nil, nil
+	}
+	if saved.StorageType != config.StorageTypeS3 {
+		return nil, fmt.Errorf("unsupported recorded storage type %q", saved.StorageType)
+	}
+
+	hasSecret := saved.S3SecretName != nil
+	if hasSecret != (saved.S3AccessKeyIDKey != nil) || hasSecret != (saved.S3SecretAccessKeyKey != nil) {
+		return nil, fmt.Errorf("recorded S3 secret configuration is incomplete")
+	}
+
+	s3Cfg := &S3JobConfig{
+		Bucket:         saved.S3Bucket,
+		Region:         saved.S3Region,
+		Prefix:         saved.S3Prefix,
+		Endpoint:       saved.S3Endpoint,
+		ForcePathStyle: saved.S3ForcePathStyle != nil && *saved.S3ForcePathStyle,
+	}
+	if hasSecret {
+		s3Cfg.Credentials = &S3SecretRefs{
+			Name:               *saved.S3SecretName,
+			AccessKeyIDKey:     *saved.S3AccessKeyIDKey,
+			SecretAccessKeyKey: *saved.S3SecretAccessKeyKey,
+		}
+	}
+
+	return s3Cfg, nil
 }
 
 // StepJob builds a deterministic worker Job owned by a VideoRun.
@@ -207,7 +245,7 @@ func stepJobForStep(runName string, uid types.UID, step executableStep, attempt 
 		attempt,
 		StageWorker,
 		"request.json",
-		workflow.StepOutputFile(step.Type, cfg.ProviderName != ""),
+		workflow.StepOutputFile(step.Type, false),
 		cfg,
 	)
 }
@@ -295,7 +333,8 @@ func validateStepPodSpec(actual, expected *corev1.PodSpec) error {
 		return fmt.Errorf("step Job pod configuration mismatch")
 	}
 
-	matchesExpectedPod := apiequality.Semantic.DeepEqual(actual.Volumes, expected.Volumes) &&
+	matchesExpectedPod := actual.ServiceAccountName == expected.ServiceAccountName &&
+		apiequality.Semantic.DeepEqual(actual.Volumes, expected.Volumes) &&
 		apiequality.Semantic.DeepEqual(actual.SecurityContext, expected.SecurityContext) &&
 		apiequality.Semantic.DeepEqual(actual.AutomountServiceAccountToken, expected.AutomountServiceAccountToken) &&
 		apiequality.Semantic.DeepEqual(actual.Affinity, expected.Affinity)

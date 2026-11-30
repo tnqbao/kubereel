@@ -28,7 +28,6 @@ paths:
                   additionalProperties:
                     $ref: "../charts/kubereel/crds/kubereel.io_videoruns.yaml#/spec/versions/0/schema/openAPIV3Schema/properties/spec/properties/inputs/additionalProperties"
                 maxConcurrentSteps: {type: integer, minimum: 1, maximum: 100}
-                allowPaid: {$ref: "#/components/schemas/AllowPaid"}
             example:
               inputs:
                 prompt: {stringValue: A quiet lake}
@@ -96,7 +95,6 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                allowPaid: {$ref: "#/components/schemas/AllowPaid"}
       responses:
         "202": {$ref: "#/components/responses/Accepted"}
         "409": {$ref: "#/components/responses/Error"}
@@ -159,10 +157,6 @@ components:
       required: true
       schema: {type: string}
   schemas:
-    AllowPaid:
-      type: boolean
-      default: false
-      description: Required when any step names a provider other than the built-in Mock.
     Phase:
       type: string
       enum: [Pending, Running, Succeeded, Failed, Cancelling, Cancelled, RequiresReview]

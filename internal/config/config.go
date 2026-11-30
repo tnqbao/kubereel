@@ -13,7 +13,9 @@ import (
 const (
 	EnvDataDir                  = "DATA_DIR"
 	EnvArtifactMaxBytes         = "ARTIFACT_MAX_BYTES"
+	EnvAssetQuotaBytes          = "ASSET_QUOTA_BYTES"
 	EnvArtifactRetentionSeconds = "ARTIFACT_RETENTION_SECONDS"
+	EnvRenderConcurrency        = "RENDER_CONCURRENCY"
 	EnvExecutionMode            = "EXECUTION_MODE"
 	EnvNamespace                = "NAMESPACE"
 	EnvJobImage                 = "JOB_IMAGE"
@@ -27,6 +29,16 @@ const (
 	EnvAuthBootstrapUsername    = "AUTH_BOOTSTRAP_USERNAME"
 	EnvAuthBootstrapPassword    = "AUTH_BOOTSTRAP_PASSWORD"
 	EnvAuthSetupToken           = "AUTH_SETUP_TOKEN"
+	EnvStorageType              = "STORAGE_TYPE"
+	EnvS3Bucket                 = "S3_BUCKET"
+	EnvS3Region                 = "S3_REGION"
+	EnvS3Prefix                 = "S3_PREFIX"
+	EnvS3Endpoint               = "S3_ENDPOINT"
+	EnvS3ForcePathStyle         = "S3_FORCE_PATH_STYLE"
+	EnvS3CredentialsSecret      = "S3_CREDENTIALS_SECRET"
+	EnvS3AccessKeyIDKey         = "S3_ACCESS_KEY_ID_KEY"
+	EnvS3SecretAccessKeyKey     = "S3_SECRET_ACCESS_KEY_KEY"
+	EnvWorkerServiceAccount     = "WORKER_SERVICE_ACCOUNT"
 )
 
 const (
@@ -51,10 +63,13 @@ type AuthConfig struct {
 
 // Config holds the application settings across standalone and Kubernetes modes.
 type Config struct {
+	RenderConcurrency int
 	Address           string
 	Database          string
+	AssetQuotaBytes   int64
 	ArtifactMaxBytes  int64
 	ArtifactRetention time.Duration
+	Storage           StorageConfig
 	Auth              AuthConfig
 	Kubernetes        KubernetesConfig
 }
@@ -62,9 +77,14 @@ type Config struct {
 // Defaults returns the baseline application settings.
 func Defaults() Config {
 	return Config{
-		Address:          defaultAddress,
-		Database:         defaultDatabasePath,
-		ArtifactMaxBytes: defaultArtifactMaxBytes,
+		Address:           defaultAddress,
+		RenderConcurrency: 2,
+		Database:          defaultDatabasePath,
+		ArtifactMaxBytes:  defaultArtifactMaxBytes,
+		AssetQuotaBytes:   5 << 30,
+		Storage: StorageConfig{
+			Type: StorageTypePVC,
+		},
 		Auth: AuthConfig{
 			SessionTTL: defaultSessionTTLSeconds * time.Second,
 		},
@@ -74,6 +94,14 @@ func Defaults() Config {
 // Load reads and validates all application settings from environment variables.
 func Load() (Config, error) {
 	cfg := Defaults()
+	var concurrencyErr error
+	cfg.RenderConcurrency, concurrencyErr = parsePositiveIntEnv(EnvRenderConcurrency, cfg.RenderConcurrency)
+	if concurrencyErr != nil {
+		return Config{}, concurrencyErr
+	}
+	if cfg.RenderConcurrency > 32 {
+		return Config{}, fmt.Errorf("RENDER_CONCURRENCY must not exceed 32")
+	}
 
 	if dataDir := os.Getenv(EnvDataDir); dataDir != "" {
 		cfg.Database = filepath.Join(dataDir, "kubereel.db")
@@ -84,12 +112,25 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.ArtifactMaxBytes = maxBytes
+	cfg.AssetQuotaBytes, err = parseNonNegativeInt64(EnvAssetQuotaBytes, cfg.AssetQuotaBytes)
+	if err != nil {
+		return Config{}, err
+	}
+	if cfg.AssetQuotaBytes < 1 || cfg.AssetQuotaBytes > MaxArtifactBytesLimit {
+		return Config{}, fmt.Errorf("%s must be between 1 and %d", EnvAssetQuotaBytes, MaxArtifactBytesLimit)
+	}
 
 	retention, err := loadArtifactRetention()
 	if err != nil {
 		return Config{}, err
 	}
 	cfg.ArtifactRetention = retention
+
+	storageCfg, err := loadStorageConfig()
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Storage = storageCfg
 
 	k8sCfg, err := loadKubernetesConfig()
 	if err != nil {

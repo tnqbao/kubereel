@@ -36,7 +36,6 @@ func (ctrl ExecutionController) create(c echo.Context) error {
 	var req struct {
 		Inputs             json.RawMessage `json:"inputs"`
 		MaxConcurrentSteps int64           `json:"maxConcurrentSteps"`
-		AllowPaid          bool            `json:"allowPaid"`
 	}
 	if err := decodeStrictJSON(c.Response(), c.Request(), maxExecutionRequestBytes, &req); err != nil {
 		return executionError(c, workflow.ErrInvalid)
@@ -49,7 +48,7 @@ func (ctrl ExecutionController) create(c echo.Context) error {
 		}
 	}
 	run, err := ctrl.Service.Create(c.Request().Context(), c.Param("id"), service.ExecutionOptions{
-		Inputs: inputs, MaxConcurrentSteps: req.MaxConcurrentSteps, AllowPaid: req.AllowPaid,
+		Inputs: inputs, MaxConcurrentSteps: req.MaxConcurrentSteps,
 	})
 	return acceptedRun(c, run, err)
 }
@@ -85,12 +84,11 @@ func (ctrl ExecutionController) cancel(c echo.Context) error {
 
 func (ctrl ExecutionController) retry(c echo.Context) error {
 	var req struct {
-		AllowPaid bool `json:"allowPaid"`
 	}
 	if err := decodeStrictJSON(c.Response(), c.Request(), 4096, &req); err != nil && !(errors.Is(err, io.EOF) && c.Request().ContentLength == 0) {
 		return executionError(c, workflow.ErrInvalid)
 	}
-	run, err := ctrl.Service.Retry(c.Request().Context(), c.Param("id"), req.AllowPaid)
+	run, err := ctrl.Service.Retry(c.Request().Context(), c.Param("id"))
 	return acceptedRun(c, run, err)
 }
 
@@ -129,7 +127,7 @@ func acceptedRun(c echo.Context, run service.Execution, err error) error {
 func executionError(c echo.Context, err error) error {
 	status, code, message := http.StatusServiceUnavailable, "service_unavailable", "execution service unavailable"
 	switch {
-	case errors.Is(err, service.ErrPaidExecutionApproval), errors.Is(err, workflow.ErrInvalid):
+	case errors.Is(err, workflow.ErrInvalid):
 		status, code, message = http.StatusBadRequest, "invalid_request", err.Error()
 	case apierrors.IsBadRequest(err), apierrors.IsInvalid(err):
 		status, code, message = http.StatusBadRequest, "invalid_request", "Kubernetes rejected the run or continuation token"

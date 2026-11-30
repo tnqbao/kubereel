@@ -164,6 +164,18 @@ assert run["status"]["steps"][0]["providerRequestID"] == "request-1"
 assert run["status"]["artifacts"] == ["artifact-1"]
 PY
 kubectl --kubeconfig "$kubeconfig" -n kubereel-test patch videorun sample-run --type=merge -p '{"spec":{"cancelRequested":true}}'
+if kubectl --kubeconfig "$kubeconfig" -n kubereel-test patch videorun sample-run --subresource=status --type=merge \
+  -p '{"status":{"steps":[{"name":"script","phase":"Running","jobConfig":{"image":"kubereel:test","instance":"kubereel","sharedStorage":false,"storageType":"s3","pullPolicy":"Never","ttlSeconds":60}}]}}' \
+  >"$workdir/s3-invalid.log" 2>&1; then
+  printf 'S3 jobConfig without bucket/region was accepted\n' >&2
+  exit 1
+fi
+if ! grep -q 'S3 jobs require s3Bucket and s3Region' "$workdir/s3-invalid.log"; then
+  cat "$workdir/s3-invalid.log" >&2
+  exit 1
+fi
+kubectl --kubeconfig "$kubeconfig" -n kubereel-test patch videorun sample-run --subresource=status --type=merge \
+  -p '{"status":{"steps":[{"name":"script","phase":"Running","jobConfig":{"image":"kubereel:test","instance":"kubereel","sharedStorage":false,"storageType":"s3","s3Bucket":"kubereel-cloud","s3Region":"us-west-2","workerServiceAccount":"kubereel-worker","pullPolicy":"Never","ttlSeconds":60}}]}}' >/dev/null
 cat >"$workdir/reconcile-runs.yaml" <<'YAML'
 apiVersion: kubereel.io/v1alpha1
 kind: VideoRun
@@ -208,53 +220,6 @@ assert "unknown dependency" in invalid["status"]["error"]
 PY
 kubectl --kubeconfig "$kubeconfig" -n kubereel-test patch videorun dag-valid --subresource=status --type=merge -p '{"status":{"steps":[{"name":"first","phase":"Succeeded"},{"name":"second","phase":"Pending"},{"name":"independent","phase":"Pending"}]}}'
 kubectl --kubeconfig "$kubeconfig" -n kubereel-test wait --for=jsonpath='{.status.steps[1].ready}'=true videorun/dag-valid --timeout=60s
-kubectl --kubeconfig "$kubeconfig" wait --for=condition=Established crd/videoproviders.kubereel.io --timeout=60s
-cat >"$workdir/videoprovider.yaml" <<'YAML'
-apiVersion: kubereel.io/v1alpha1
-kind: VideoProvider
-metadata:
-  name: sample-provider
-  namespace: kubereel-test
-spec:
-  type: gemini
-  capabilities: [text]
-  models: [example-model]
-  baseURL: https://example.com/api
-  secretRef: {name: provider-credentials, key: api-key}
-  maxConcurrent: 2
-  timeoutSeconds: 60
-YAML
-kubectl --kubeconfig "$kubeconfig" apply -f "$workdir/videoprovider.yaml"
-kubectl --kubeconfig "$kubeconfig" -n kubereel-test get videoprovider sample-provider -o json >"$workdir/videoprovider.json"
-python3 - "$workdir/videoprovider.json" <<'PY'
-import json, sys
-with open(sys.argv[1], encoding="utf-8") as source:
-    spec = json.load(source)["spec"]
-assert spec["type"] == "gemini"
-assert spec["capabilities"] == ["text"]
-assert spec["models"] == ["example-model"]
-assert spec["baseURL"] == "https://example.com/api"
-assert spec["secretRef"] == {"name": "provider-credentials", "key": "api-key"}
-assert spec["maxConcurrent"] == 2
-assert spec["timeoutSeconds"] == 60
-PY
-if kubectl --kubeconfig "$kubeconfig" -n kubereel-test patch videoprovider sample-provider --type=json -p='[{"op":"remove","path":"/spec/secretRef"}]' >"$workdir/provider-invalid.log" 2>&1; then
-  printf 'provider without a Secret reference was accepted\n' >&2
-  exit 1
-fi
-if ! grep -q 'a Secret reference is required' "$workdir/provider-invalid.log"; then
-  cat "$workdir/provider-invalid.log" >&2
-  exit 1
-fi
-if printf '%s\n' 'apiVersion: kubereel.io/v1alpha1' 'kind: VideoProvider' 'metadata: {name: invalid, namespace: kubereel-test}' 'spec: {type: mock, capabilities: [text], apiKey: not-a-real-key}' | kubectl --kubeconfig "$kubeconfig" apply --dry-run=server --validate=strict -f - >"$workdir/provider-secret.log" 2>&1; then
-  printf 'provider accepted a credential field\n' >&2
-  exit 1
-fi
-if ! grep -q 'spec.apiKey' "$workdir/provider-secret.log"; then
-  cat "$workdir/provider-secret.log" >&2
-  exit 1
-fi
-printf '%s\n' 'apiVersion: kubereel.io/v1alpha1' 'kind: VideoProvider' 'metadata: {name: mock, namespace: kubereel-test}' 'spec: {type: mock, capabilities: [text, image]}' | kubectl --kubeconfig "$kubeconfig" apply -f -
 cat >"$workdir/mock-image-run.yaml" <<'YAML'
 apiVersion: kubereel.io/v1alpha1
 kind: VideoRun
@@ -510,7 +475,7 @@ for attempt in $(seq 1 30); do
 done
 if [ -z "$port" ]; then printf 'port-forward did not become ready\n' >&2; exit 1; fi
 
-python3 - "$port" "$workdir/workflow-id" <<'PY'
+python3 - "$port" "$workdir/workflow-id" "$workdir/auth-token" "$workdir/final-video-id" <<'PY'
 import http.cookiejar, json, re, sys, time, urllib.error, urllib.parse, urllib.request
 
 base = f'http://127.0.0.1:{sys.argv[1]}'
@@ -550,31 +515,50 @@ except urllib.error.HTTPError as error:
 else:
     raise RuntimeError('duplicate setup succeeded')
 
-# Verify versioned provider management against real Kubernetes RBAC and CRD validation.
-def provider_request(method, path='', payload=None, expected=200):
-    data = None if payload is None else json.dumps(payload).encode()
-    request = urllib.request.Request(
-        base + '/api/v1/providers' + path, data=data, method=method,
-        headers={**auth_headers, 'Content-Type': 'application/json'},
-    )
-    with urllib.request.urlopen(request, timeout=10) as response:
-        assert response.status == expected
-        body = response.read()
-    assert b'e2e-fake-provider-key' not in body and b'secretRef' not in body
-    return json.loads(body) if body else None
+# Project/scene metadata uses SQLite and the same authenticated HTTP entry point.
+workspace_create = urllib.request.Request(
+    base + '/api/v1/projects', data=b'{"spec":{"name":"Rendering workspace"}}',
+    headers={**auth_headers, 'Content-Type': 'application/json'}, method='POST',
+)
+with urllib.request.urlopen(workspace_create, timeout=10) as response:
+    workspace = json.load(response)
+    assert response.status == 201 and workspace['version'] == 1
+workspace_path = '/api/v1/projects/' + workspace['id']
+scene_create = urllib.request.Request(
+    base + workspace_path + '/scenes', data=b'{"version":1,"spec":{"name":"Draft scene"}}',
+    headers={**auth_headers, 'Content-Type': 'application/json'}, method='POST',
+)
+with urllib.request.urlopen(scene_create, timeout=10) as response:
+    scene = json.load(response)
+    assert response.status == 201 and scene['revision'] == 1
+    assert scene['spec']['settings'] == workspace['spec']['settings']
+workspace_get = urllib.request.Request(base + workspace_path, headers=auth_headers)
+with urllib.request.urlopen(workspace_get, timeout=10) as response:
+    assert json.load(response)['version'] == 2
+print('Persistent project and scene API verified through the control plane')
 
-provider_request('POST', payload={'id': 'managed-mock', 'type': 'mock', 'capabilities': ['image']}, expected=201)
-assert provider_request('POST', '/managed-mock/test')['check'] == 'local_configuration'
-assert provider_request('PATCH', '/managed-mock', {'enabled': False})['enabled'] is False
-assert provider_request('GET', '/managed-mock')['type'] == 'mock'
-assert len(provider_request('GET', '?limit=1')['items']) == 1
-provider_request('DELETE', '/managed-mock', expected=204)
-provider_request('POST', payload={
-    'id': 'managed-gemini', 'type': 'gemini', 'capabilities': ['text'],
-    'apiKey': 'e2e-fake-provider-key',
-}, expected=201)
-assert provider_request('PATCH', '/managed-gemini', {'apiKey': 'e2e-fake-provider-key-rotated'})['credentialsReferenced']
-provider_request('DELETE', '/managed-gemini', expected=204)
+# Stream a real PNG source through the same backend Artifact API used by the workspace.
+import hashlib, struct, zlib
+
+def png_chunk(kind, payload):
+    return struct.pack('!I', len(payload)) + kind + payload + struct.pack('!I', zlib.crc32(kind + payload) & 0xffffffff)
+png_source = b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', struct.pack('!IIBBBBB', 16, 16, 8, 2, 0, 0, 0))
+png_source += png_chunk(b'IDAT', zlib.compress((b'\x00' + bytes(16 * 3)) * 16)) + png_chunk(b'IEND', b'')
+source_hash = hashlib.sha256(png_source).hexdigest()
+source_upload = urllib.request.Request(
+    base + workspace_path + '/assets?name=source.png', data=png_source,
+    headers={**auth_headers, 'Content-Type': 'application/octet-stream', 'X-Content-SHA256': source_hash}, method='POST',
+)
+with urllib.request.urlopen(source_upload, timeout=15) as response:
+    source_asset = json.load(response)
+    assert response.status == 201 and source_asset['sha256'] == source_hash
+    assert source_asset['media']['streams'][0]['width'] == 16
+source_path = workspace_path + '/assets/' + source_asset['id']
+with urllib.request.urlopen(urllib.request.Request(base + source_path + '/download', headers={**auth_headers, 'Range': 'bytes=0-3'}), timeout=5) as response:
+    assert response.status == 206 and response.read() == png_source[:4]
+with open(sys.argv[2] + '.source-asset', 'w', encoding='utf-8') as output:
+    json.dump({'path': source_path, 'sha256': source_hash}, output)
+print('Streaming project asset upload, media probe and Range preview verified')
 
 # Exercise workflow definition CRUD through real CRD validation and RBAC.
 def workflow_request(method, path='', payload=None, expected=200, headers=auth_headers):
@@ -723,6 +707,25 @@ assert scheduled['lastRunId'].startswith('scheduled-')
 workflow_request('DELETE', schedule_path, expected=204)
 workflow_request('GET', schedule_path, expected=404)
 assert wait_run(scheduled_path, 'Succeeded')['workflowId'] == 'scheduled-definition'
+
+with urllib.request.urlopen(base + '/version', timeout=10) as response:
+    assert json.load(response)['version']
+try:
+    urllib.request.urlopen(base + '/metrics', timeout=10)
+except urllib.error.HTTPError as error:
+    assert error.code == 401
+else:
+    raise RuntimeError('metrics endpoint accepted an unauthenticated request')
+request = urllib.request.Request(base + '/metrics', headers=auth_headers)
+with urllib.request.urlopen(request, timeout=10) as response:
+    metrics = response.read().decode()
+assert re.search(r'^kubereel_executions_completed_total [1-9]', metrics, re.M)
+assert re.search(r'^kubereel_artifacts_generated_total [1-9]', metrics, re.M)
+assert 'kubereel_execution_duration_seconds_count{outcome="Succeeded"}' in metrics
+assert 'kubereel_step_duration_seconds_count{outcome="Succeeded"}' in metrics
+assert 'kubereel_active_jobs ' in metrics
+assert scheduled['lastRunId'] not in metrics
+
 workflow_request('DELETE', '/scheduled-definition', expected=204)
 
 
@@ -813,6 +816,156 @@ if not csrf_match:
     raise RuntimeError('missing csrf_token in workflow form')
 csrf_token = csrf_match.group(1)
 
+with urllib.request.urlopen(base + '/', timeout=5) as response:
+    if urllib.parse.urlparse(response.url).path != '/login':
+        raise RuntimeError('unauthenticated dashboard must redirect to login')
+
+with browser.open(base + '/', timeout=5) as response:
+    dashboard = response.read().decode('utf-8')
+    if urllib.parse.urlparse(response.url).path != '/dashboard':
+        raise RuntimeError('authenticated root must redirect to the dashboard')
+    if response.headers.get('Cache-Control') != 'no-store' or not response.headers.get('Content-Security-Policy'):
+        raise RuntimeError('dashboard document must use no-store and enforce a content security policy')
+assets = re.findall(r'(?:src|href)="(/dashboard-static/assets/[^"]+)"', dashboard)
+asset_types = {'.js': 'text/javascript', '.css': 'text/css'}
+if {asset.rsplit('.', 1)[-1] for asset in assets} != {'js', 'css'}:
+    raise RuntimeError('dashboard document did not reference the embedded JavaScript and CSS assets')
+for asset in assets:
+    with browser.open(base + asset, timeout=5) as response:
+        if response.headers.get_content_type() != asset_types['.' + asset.rsplit('.', 1)[-1]]:
+            raise RuntimeError('dashboard asset has an incorrect content type')
+        if 'immutable' not in response.headers.get('Cache-Control', '') or not response.read():
+            raise RuntimeError('dashboard asset is empty or missing its immutable cache policy')
+
+with browser.open(base + '/login', timeout=5) as response:
+    if urllib.parse.urlparse(response.url).path != '/dashboard':
+        raise RuntimeError('signed-in login should return to the dashboard')
+
+with browser.open(base + '/api/v1/auth/me', timeout=5) as response:
+    user = json.load(response)
+    if user['username'] != 'admin' or user['csrfToken'] != csrf_token:
+        raise RuntimeError('dashboard API did not authenticate the browser cookie')
+operation = urllib.request.Request(
+    base + '/api/v1/auth/tokens',
+    data=b'{"name":"dashboard-e2e"}',
+    headers={'Content-Type': 'application/json', 'X-CSRF-Token': user['csrfToken']},
+    method='POST',
+)
+with browser.open(operation, timeout=5) as response:
+    issued = json.load(response)
+    if response.status != 201 or not issued.get('token'):
+        raise RuntimeError('dashboard cookie and CSRF token failed to authorize the API request')
+with browser.open(base + '/api/v1/auth/tokens', timeout=5) as response:
+    token = next(item for item in json.load(response) if item['name'] == 'dashboard-e2e')
+revoke = urllib.request.Request(
+    base + '/api/v1/auth/tokens/' + token['id'],
+    headers={'X-CSRF-Token': user['csrfToken']},
+    method='DELETE',
+)
+with browser.open(revoke, timeout=5) as response:
+    if response.status != 204:
+        raise RuntimeError('dashboard could not revoke the API token')
+
+visual_wf_create = urllib.request.Request(
+    base + '/api/v1/workflows',
+    data=json.dumps({
+        'id': 'visual-editor-e2e',
+        'spec': {
+            'description': 'Visual editor DAG test',
+            'inputs': [{'name': 'prompt', 'type': 'string', 'required': True}],
+            'steps': [
+                {'name': 'script', 'type': 'llm', 'providerRef': 'mock'},
+                {'name': 'scene', 'type': 'video', 'providerRef': 'mock', 'dependsOn': ['script']},
+                {
+                    'name': 'render',
+                    'type': 'ffmpeg',
+                    'dependsOn': ['scene'],
+                    'ffmpeg': {'operation': 'render_mp4', 'aspectRatio': '16:9'},
+                },
+            ],
+            'outputs': [{'name': 'video', 'from': 'render'}],
+        },
+    }).encode('utf-8'),
+    headers={'Content-Type': 'application/json', 'X-CSRF-Token': user['csrfToken']},
+    method='POST',
+)
+with browser.open(visual_wf_create, timeout=5) as response:
+    created_wf = json.load(response)
+    if response.status != 201 or len(created_wf['spec']['steps']) != 3:
+        raise RuntimeError('visual editor workflow creation failed')
+
+visual_wf_patch = urllib.request.Request(
+    base + '/api/v1/workflows/visual-editor-e2e',
+    data=json.dumps({
+        'resourceVersion': created_wf['resourceVersion'],
+        'spec': {
+            'description': None,
+            'inputs': [{'name': 'prompt', 'type': 'string', 'required': True}],
+            'steps': [
+                {'name': 'intro-clip', 'type': 'video', 'providerRef': 'mock'},
+                {
+                    'name': 'render',
+                    'type': 'ffmpeg',
+                    'dependsOn': ['intro-clip'],
+                    'ffmpeg': {'operation': 'render_mp4', 'aspectRatio': '9:16'},
+                },
+            ],
+            'outputs': [{'name': 'video', 'from': 'render'}],
+        },
+    }).encode('utf-8'),
+    headers={'Content-Type': 'application/json', 'X-CSRF-Token': user['csrfToken']},
+    method='PATCH',
+)
+with browser.open(visual_wf_patch, timeout=5) as response:
+    patched_wf = json.load(response)
+    if response.status != 200 or 'description' in patched_wf['spec'] or len(patched_wf['spec']['steps']) != 2:
+        raise RuntimeError('visual editor workflow patch failed')
+
+visual_wf_delete = urllib.request.Request(
+    base + '/api/v1/workflows/visual-editor-e2e',
+    headers={'X-CSRF-Token': user['csrfToken']},
+    method='DELETE',
+)
+with browser.open(visual_wf_delete, timeout=5) as response:
+    if response.status != 204:
+        raise RuntimeError('visual editor workflow delete failed')
+
+with browser.open(base + '/api/v1/artifacts?runId=mock-e2e-video-run', timeout=5) as response:
+    media_page = json.load(response)
+media_items = media_page.get('items', [])
+media_names = {entry['name'] for entry in media_items}
+if not {'script.json', 'scene.svg', 'clip.mp4', 'output.mp4'}.issubset(media_names):
+    raise RuntimeError(f'Media Library missing expected run outputs: {media_names}')
+
+final_video = next(entry for entry in media_items if entry['name'] == 'output.mp4')
+with browser.open(base + '/api/v1/artifacts/' + urllib.parse.quote(final_video['id'], safe=''), timeout=5) as response:
+    meta = json.load(response)
+    if meta['contentType'] != 'video/mp4' or meta['sizeBytes'] < 24:
+        raise RuntimeError(f'unexpected final video metadata: {meta}')
+
+range_preview = urllib.request.Request(
+    base + '/api/v1/artifacts/' + urllib.parse.quote(final_video['id'], safe='') + '/download',
+    headers={'Range': 'bytes=4-7'},
+)
+with browser.open(range_preview, timeout=5) as response:
+    if response.status != 206 or response.read() != b'ftyp':
+        raise RuntimeError('Media Library video Range preview failed')
+
+clip_item = next(entry for entry in media_items if entry['name'] == 'clip.mp4')
+delete_clip = urllib.request.Request(
+    base + '/api/v1/artifacts/' + urllib.parse.quote(clip_item['id'], safe=''),
+    headers={'X-CSRF-Token': user['csrfToken']},
+    method='DELETE',
+)
+with browser.open(delete_clip, timeout=5) as response:
+    if response.status != 204:
+        raise RuntimeError('Media Library artifact delete failed')
+with open(sys.argv[3], 'w', encoding='utf-8') as token_out:
+    token_out.write(api_token)
+with open(sys.argv[4], 'w', encoding='utf-8') as vid_out:
+    vid_out.write(final_video['id'])
+print('Embedded dashboard, visual workflow DAG API, Media Library, and CSRF-protected actions verified')
+
 form_body = urllib.parse.urlencode({
     'prompt': 'UI mock workflow',
     'csrf_token': csrf_token,
@@ -847,10 +1000,121 @@ else:
 PY
 
 workflow_id=$(cat "$workdir/workflow-id")
+jobs_cleaned=0
 for attempt in $(seq 1 30); do
   remaining=$(kubectl --kubeconfig "$kubeconfig" -n kubereel-test get jobs -l "kubereel.io/workflow=$workflow_id" -o name)
-  if [ -z "$remaining" ]; then printf 'Workflow Jobs cleaned up\n'; exit 0; fi
+  if [ -z "$remaining" ]; then
+    printf 'Workflow Jobs cleaned up\n'
+    jobs_cleaned=1
+    break
+  fi
   sleep 1
 done
-printf 'Workflow Jobs were not cleaned up\n' >&2
-exit 1
+if [ "$jobs_cleaned" -ne 1 ]; then
+  printf 'Workflow Jobs were not cleaned up\n' >&2
+  exit 1
+fi
+
+# Verify single-container permanent workload topology before upgrade.
+cp_containers=$(kubectl --kubeconfig "$kubeconfig" -n kubereel-test get pods -l kubereel.io/control-plane=kubereel -o jsonpath='{.items[*].spec.containers[*].name}')
+if [ "$cp_containers" != "kubereel" ]; then
+  printf 'expected single permanent kubereel container, got: %s\n' "$cp_containers" >&2
+  exit 1
+fi
+
+# Verify consistent PVC data backup before upgrade.
+kubectl --kubeconfig "$kubeconfig" -n kubereel-test exec deployment/kubereel-kubereel -- tar -C /data -czf - kubereel.db >"$workdir/data-backup.tar.gz"
+if ! tar -tzf "$workdir/data-backup.tar.gz" | grep -Fxq 'kubereel.db'; then
+  printf 'backup archive did not include kubereel.db\n' >&2
+  exit 1
+fi
+
+# Stop pre-upgrade port-forward before Recreate rollout replaces the Pod.
+kill "$forward_pid" 2>/dev/null || :
+wait "$forward_pid" 2>/dev/null || :
+forward_pid=""
+
+# Apply CRDs server-side and validate Helm upgrade with NetworkPolicy enabled.
+kubectl --kubeconfig "$kubeconfig" apply --server-side -f ./charts/kubereel/crds/ >/dev/null
+helm upgrade kubereel ./charts/kubereel --kubeconfig "$kubeconfig" --namespace kubereel-test \
+  --set image.repository=kubereel-e2e \
+  --set "image.tag=$suffix" \
+  --set image.pullPolicy=Never \
+  --set execution.jobTTLSeconds=7200 \
+  --set execution.maxConcurrentJobs=6 \
+  --set networkPolicy.enabled=true \
+  --wait --timeout 120s
+
+upgraded_max=$(kubectl --kubeconfig "$kubeconfig" -n kubereel-test get deployment kubereel-kubereel -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="MAX_CONCURRENT_JOBS")].value}')
+if [ "$upgraded_max" != "6" ]; then
+  printf 'expected upgraded MAX_CONCURRENT_JOBS=6, got: %s\n' "$upgraded_max" >&2
+  exit 1
+fi
+kubectl --kubeconfig "$kubeconfig" -n kubereel-test get networkpolicy kubereel-kubereel kubereel-kubereel-jobs >/dev/null
+
+kubectl --kubeconfig "$kubeconfig" -n kubereel-test port-forward --address 127.0.0.1 service/kubereel-kubereel :8080 >"$workdir/forward-upgraded.log" 2>&1 &
+forward_pid=$!
+port=""
+for attempt in $(seq 1 30); do
+  port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) -> 8080$/\1/p' "$workdir/forward-upgraded.log" | head -1)
+  if [ -n "$port" ]; then break; fi
+  if ! kill -0 "$forward_pid" 2>/dev/null; then cat "$workdir/forward-upgraded.log" >&2; exit 1; fi
+  sleep 1
+done
+if [ -z "$port" ]; then printf 'post-upgrade port-forward did not become ready\n' >&2; exit 1; fi
+
+python3 - "$port" "$workdir/auth-token" "$workdir/final-video-id" "$workdir/workflow-id.source-asset" <<'PY'
+import json, sys, urllib.parse, urllib.request
+
+base = f'http://127.0.0.1:{sys.argv[1]}'
+with open(sys.argv[2], encoding='utf-8') as f:
+    token = f.read().strip()
+with open(sys.argv[3], encoding='utf-8') as f:
+    video_id = f.read().strip()
+
+headers = {'Authorization': f'Bearer {token}'}
+me_req = urllib.request.Request(base + '/api/v1/auth/me', headers=headers)
+with urllib.request.urlopen(me_req, timeout=5) as response:
+    me = json.load(response)
+    if me.get('username') != 'admin':
+        raise RuntimeError(f'post-upgrade auth state lost: {me}')
+
+dl_req = urllib.request.Request(
+    base + '/api/v1/artifacts/' + urllib.parse.quote(video_id, safe='') + '/download',
+    headers=headers,
+)
+with urllib.request.urlopen(dl_req, timeout=5) as response:
+    data = response.read()
+    if len(data) < 24 or data[4:8] != b'ftyp':
+        raise RuntimeError('post-upgrade PVC artifact corrupted or missing')
+with open(sys.argv[4], encoding='utf-8') as source:
+    source_asset = json.load(source)
+source_request = urllib.request.Request(base + source_asset['path'] + '/download', headers=headers)
+with urllib.request.urlopen(source_request, timeout=5) as response:
+    import hashlib
+    if hashlib.sha256(response.read()).hexdigest() != source_asset['sha256']:
+        raise RuntimeError('project source asset changed after upgrade')
+print('Helm upgrade preserved project source media and SQLite asset metadata')
+print('Helm upgrade preserved SQLite auth state and PVC video artifacts')
+PY
+
+kill "$forward_pid" 2>/dev/null || :
+wait "$forward_pid" 2>/dev/null || :
+forward_pid=""
+
+# Validate Helm uninstall removes release workloads/PVC while preserving CRDs and reusable definitions.
+kubectl --kubeconfig "$kubeconfig" -n kubereel-test delete videoruns --all --timeout=60s >/dev/null
+kubectl --kubeconfig "$kubeconfig" -n kubereel-test delete jobs -l app.kubernetes.io/name=kubereel --timeout=60s >/dev/null
+helm uninstall kubereel --kubeconfig "$kubeconfig" --namespace kubereel-test --wait --timeout=120s
+for kind_name in deployment/kubereel-kubereel service/kubereel-kubereel serviceaccount/kubereel-kubereel role/kubereel-kubereel rolebinding/kubereel-kubereel pvc/kubereel-kubereel networkpolicy/kubereel-kubereel networkpolicy/kubereel-kubereel-jobs; do
+  if [ -n "$(kubectl --kubeconfig "$kubeconfig" -n kubereel-test get "$kind_name" --ignore-not-found -o name)" ]; then
+    printf 'Helm uninstall left managed resource behind: %s\n' "$kind_name" >&2
+    exit 1
+  fi
+done
+kubectl --kubeconfig "$kubeconfig" get crd videoworkflows.kubereel.io videoruns.kubereel.io >/dev/null
+kubectl --kubeconfig "$kubeconfig" -n kubereel-test get videoworkflow sample >/dev/null
+kubectl --kubeconfig "$kubeconfig" -n kubereel-test delete videoworkflows --all --timeout=60s >/dev/null
+kubectl --kubeconfig "$kubeconfig" delete -f ./charts/kubereel/crds/ --timeout=60s >/dev/null
+printf 'Helm install, CRD migration, upgrade, backup, and uninstall verified\n'
+exit 0

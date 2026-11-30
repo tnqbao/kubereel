@@ -2,11 +2,8 @@
 package renderer
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"math"
 	"path"
@@ -67,36 +64,39 @@ var (
 	}
 )
 
+// ImageOverlay places a bounded image rectangle on the output canvas.
+type ImageOverlay struct {
+	Input  string `json:"input"`
+	X      int    `json:"x"`
+	Y      int    `json:"y"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
 // Request defines a controlled FFmpeg media processing operation.
 type Request struct {
-	Operation       string   `json:"operation"`
-	Inputs          []string `json:"inputs"`
-	AudioInput      string   `json:"audioInput,omitempty"`
-	Width           int      `json:"width,omitempty"`
-	Height          int      `json:"height,omitempty"`
-	AspectRatio     string   `json:"aspectRatio,omitempty"`
-	StartSeconds    float64  `json:"startSeconds,omitempty"`
-	DurationSeconds float64  `json:"durationSeconds,omitempty"`
-	FPS             int      `json:"fps,omitempty"`
+	Preset          string        `json:"preset,omitempty"`
+	AudioMode       string        `json:"audioMode,omitempty"`
+	AudioVolume     *float64      `json:"audioVolume,omitempty"`
+	LoopAudio       bool          `json:"loopAudio,omitempty"`
+	SubtitleInput   string        `json:"subtitleInput,omitempty"`
+	Overlay         *ImageOverlay `json:"overlay,omitempty"`
+	Operation       string        `json:"operation"`
+	Inputs          []string      `json:"inputs"`
+	AudioInput      string        `json:"audioInput,omitempty"`
+	Width           int           `json:"width,omitempty"`
+	Height          int           `json:"height,omitempty"`
+	AspectRatio     string        `json:"aspectRatio,omitempty"`
+	StartSeconds    float64       `json:"startSeconds,omitempty"`
+	DurationSeconds float64       `json:"durationSeconds,omitempty"`
+	FPS             int           `json:"fps,omitempty"`
 }
 
 // DecodeRequest parses a strict JSON render request and validates all fields.
 func DecodeRequest(data []byte) (Request, error) {
-	if len(data) == 0 || len(data) > maxRequestBytes {
-		return Request{}, fmt.Errorf("%w: request must be between 1 and %d bytes", ErrInvalidRequest, maxRequestBytes)
-	}
-
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-
 	var req Request
-	if err := decoder.Decode(&req); err != nil {
-		return Request{}, fmt.Errorf("%w: decode JSON: %v", ErrInvalidRequest, err)
-	}
-
-	var trailing json.RawMessage
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		return Request{}, fmt.Errorf("%w: unexpected trailing JSON data", ErrInvalidRequest)
+	if err := decodeSpec(data, &req); err != nil {
+		return Request{}, err
 	}
 
 	if err := ValidateRequest(req); err != nil {
@@ -110,6 +110,10 @@ func DecodeRequest(data []byte) (Request, error) {
 func ValidateRequest(req Request) error {
 	if !slices.Contains(supportedOperations, req.Operation) {
 		return fmt.Errorf("%w: unsupported operation %q", ErrInvalidRequest, req.Operation)
+	}
+
+	if err := validateComposition(req); err != nil {
+		return err
 	}
 
 	if err := validateInputs(req); err != nil {
@@ -150,7 +154,7 @@ func validateInputs(req Request) error {
 	}
 
 	for _, key := range req.Inputs {
-		if err := ValidateVideoKey(key); err != nil {
+		if err := validateVisualInput(req, key); err != nil {
 			return err
 		}
 	}
@@ -305,4 +309,56 @@ func validateSafeKey(key string) error {
 	}
 
 	return nil
+}
+
+// ValidateImageKey accepts only single-frame upload formats, never SVG or playlists.
+func ValidateImageKey(key string) error {
+	return validateMediaKey(key, []string{".png", ".jpg", ".jpeg", ".webp"}, "image")
+}
+
+func isImageKey(key string) bool {
+	return slices.Contains([]string{".png", ".jpg", ".jpeg", ".webp"}, strings.ToLower(path.Ext(key)))
+}
+
+func validateComposition(req Request) error {
+	if !slices.Contains([]string{"", "fast", "balanced", "quality"}, req.Preset) {
+		return fmt.Errorf("%w: unsupported CPU preset", ErrInvalidRequest)
+	}
+	if !slices.Contains([]string{"", "replace", "mix"}, req.AudioMode) {
+		return fmt.Errorf("%w: unsupported audio mode", ErrInvalidRequest)
+	}
+	if req.AudioInput == "" && (req.AudioMode != "" || req.AudioVolume != nil || req.LoopAudio) {
+		return fmt.Errorf("%w: audio settings require audioInput", ErrInvalidRequest)
+	}
+	if req.AudioVolume != nil && !isFiniteRange(*req.AudioVolume, 0, 2) {
+		return fmt.Errorf("%w: audioVolume must be between 0 and 2", ErrInvalidRequest)
+	}
+	if err := validateSubtitleKey(req.SubtitleInput); err != nil {
+		return err
+	}
+	if req.Overlay == nil {
+		return nil
+	}
+	item := req.Overlay
+	if err := ValidateImageKey(item.Input); err != nil {
+		return err
+	}
+	if !isValidEvenDimensionPair(item.Width, item.Height) || item.X < 0 || item.Y < 0 || item.X > MaxDimension-item.Width || item.Y > MaxDimension-item.Height {
+		return fmt.Errorf("%w: overlay must fit within bounded output dimensions", ErrInvalidRequest)
+	}
+	return nil
+}
+
+func validateSubtitleKey(key string) error {
+	if key == "" {
+		return nil
+	}
+	return validateMediaKey(key, []string{".srt", ".ass", ".vtt"}, "subtitle")
+}
+
+func validateVisualInput(req Request, key string) error {
+	if isImageKey(key) && req.Operation == OpRenderMP4 && len(req.Inputs) == 1 && req.StartSeconds == 0 && req.DurationSeconds >= MinDurationSeconds {
+		return ValidateImageKey(key)
+	}
+	return ValidateVideoKey(key)
 }

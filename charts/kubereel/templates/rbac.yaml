@@ -4,6 +4,24 @@ metadata:
   name: {{ include "kubereel.fullname" . }}
   labels:
     {{- include "kubereel.labels" . | nindent 4 }}
+  {{- with .Values.serviceAccount.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- if include "kubereel.createWorkerServiceAccount" . }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "kubereel.workerServiceAccountName" . }}
+  labels:
+    {{- include "kubereel.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+  {{- with .Values.workerServiceAccount.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -16,23 +34,23 @@ rules:
     resources: ["jobs"]
     verbs: ["get", "list", "watch", "create", "delete"]
   - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "create"]
+  - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
     verbs: ["get"]
   - apiGroups: ["kubereel.io"]
-    resources: ["videoruns", "videoproviders"]
+    resources: ["videoruns"]
     verbs: ["get", "list", "watch"]
-  - apiGroups: ["kubereel.io"]
-    resources: ["videoproviders"]
-    verbs: ["create", "update", "delete"]
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["create", "get"]
+    verbs: ["get"]
   - apiGroups: ["kubereel.io"]
     resources: ["videoworkflows"]
     verbs: ["get", "list", "create", "update", "delete"]
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["list"]
+    verbs: ["list", "watch"]
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]

@@ -1,0 +1,472 @@
+openapi: 3.0.3
+info:
+  title: KubeReel Project and Scene API
+  version: 1.0.0
+  description: R03 metadata API, available in standalone and Kubernetes modes. Project
+    versions increase on project edits and scene membership, order or revision changes.
+    Re-fetch the project before a membership/order operation. Stale versions/revisions
+    return 409, foreign or archived projects return 404, invalid inputs return 400.
+    Asset IDs must already exist in the same project. R04 supplies the asset upload
+    API. Zero duration means use the remaining source duration; nonzero duration must
+    be at least 0.1 seconds. Resolution must agree with aspectRatio within 0.01. Names/descriptions
+    are bounded by UTF-8 byte length. Delete archives metadata and preserves revision
+    and source references.
+servers:
+- url: /api/v1
+paths:
+  /projects:
+    get:
+      summary: List owned active projects using keyset pagination.
+      security: &id003
+      - bearer: []
+      - session: []
+      responses:
+        '200':
+          description: Successful workspace operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectPage'
+        default: &id001
+          description: Validation, authentication, ownership, concurrency or internal
+            error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: continue
+        in: query
+        schema: &id002
+          type: string
+          pattern: ^[a-f0-9]{32}$
+    post:
+      summary: Create a project. Omitted settings default to 1280x720, 16:9, 24 fps.
+      security: &id004
+      - bearer: []
+      - session: []
+        csrf: []
+      responses:
+        '201':
+          description: Successful workspace operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+          headers:
+            Location:
+              description: URL of created resource.
+              schema:
+                type: string
+        default: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - spec
+              properties:
+                spec:
+                  $ref: '#/components/schemas/ProjectSpec'
+  /projects/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema: *id002
+    get:
+      summary: Read an owned active project.
+      security: *id003
+      responses:
+        '200':
+          description: Successful workspace operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        default: *id001
+    put:
+      summary: Replace project spec at the supplied version. Settings must be complete.
+      security: *id004
+      responses:
+        '200':
+          description: Successful workspace operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        default: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - version
+              - spec
+              properties:
+                version: &id005
+                  type: integer
+                  format: int64
+                  minimum: 1
+                spec:
+                  $ref: '#/components/schemas/ProjectSpec'
+    delete:
+      summary: Archive a project while retaining all scene/revision/asset metadata.
+      security: *id004
+      responses:
+        '204':
+          description: Successful workspace operation.
+        default: *id001
+      parameters:
+      - name: version
+        in: query
+        required: true
+        schema: *id005
+  /projects/{id}/scenes:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema: *id002
+    get:
+      summary: List active scenes in position order. Maximum 1000 scenes per project.
+      security: *id003
+      responses:
+        '200':
+          description: Successful workspace operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SceneList'
+        default: *id001
+    post:
+      summary: Append a draft scene at the supplied project version. Omitted settings
+        inherit the current project preset.
+      security: *id004
+      responses:
+        '201':
+          description: Successful workspace operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scene'
+          headers:
+            Location:
+              description: URL of created resource.
+              schema:
+                type: string
+        default: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - version
+              - spec
+              properties:
+                version: *id005
+                spec:
+                  $ref: '#/components/schemas/SceneSpec'
+  /projects/{id}/scenes/order:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema: *id002
+    put:
+      summary: Replace scene ordering atomically. Supply every active scene once and
+        the current project version.
+      security: *id004
+      responses:
+        '204':
+          description: Successful workspace operation.
+        default: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - version
+              - sceneIds
+              properties:
+                version: *id005
+                sceneIds:
+                  type: array
+                  maxItems: 1000
+                  uniqueItems: true
+                  items: *id002
+  /projects/{id}/scenes/{scene}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema: *id002
+    - name: scene
+      in: path
+      required: true
+      schema: *id002
+    get:
+      summary: Read a scene and its current immutable specification.
+      security: *id003
+      responses:
+        '200':
+          description: Successful workspace operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scene'
+        default: *id001
+    put:
+      summary: Create a new scene revision using the expected current revision.
+      security: *id004
+      responses:
+        '200':
+          description: Successful workspace operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scene'
+        default: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - revision
+              - spec
+              properties:
+                revision: *id005
+                spec:
+                  $ref: '#/components/schemas/SceneSpec'
+    delete:
+      summary: Archive a scene and compact active positions. Prior revisions remain
+        readable.
+      security: *id004
+      responses:
+        '204':
+          description: Successful workspace operation.
+        default: *id001
+      parameters:
+      - name: revision
+        in: query
+        required: true
+        schema: *id005
+  /projects/{id}/scenes/{scene}/revisions/{revision}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema: *id002
+    - name: scene
+      in: path
+      required: true
+      schema: *id002
+    - name: revision
+      in: path
+      required: true
+      schema: *id005
+    get:
+      summary: Read an immutable scene revision, including archived scenes in an active
+        owned project.
+      security: *id003
+      responses:
+        '200':
+          description: Successful workspace operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Revision'
+        default: *id001
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+    session:
+      type: apiKey
+      in: cookie
+      name: kubereel_session
+    csrf:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+  schemas:
+    Settings:
+      type: object
+      additionalProperties: false
+      required:
+      - width
+      - height
+      - fps
+      - aspectRatio
+      properties:
+        width:
+          type: integer
+          minimum: 16
+          maximum: 3840
+          multipleOf: 2
+        height:
+          type: integer
+          minimum: 16
+          maximum: 3840
+          multipleOf: 2
+        fps:
+          type: integer
+          minimum: 1
+          maximum: 60
+        aspectRatio:
+          type: string
+          enum:
+          - '16:9'
+          - '9:16'
+          - '1:1'
+          - '4:3'
+          - '4:5'
+    ProjectSpec:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 4096
+        settings:
+          $ref: '#/components/schemas/Settings'
+    SceneSpec:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        assetIds:
+          type: array
+          maxItems: 32
+          uniqueItems: true
+          items: *id002
+        settings:
+          $ref: '#/components/schemas/Settings'
+        startSeconds:
+          type: number
+          minimum: 0
+          maximum: 86400
+        durationSeconds:
+          type: number
+          minimum: 0
+          maximum: 86400
+    Error:
+      type: object
+      additionalProperties: false
+      required:
+      - error
+      - message
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+    Project:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - spec
+      - version
+      - createdAt
+      - updatedAt
+      properties:
+        id: *id002
+        spec:
+          $ref: '#/components/schemas/ProjectSpec'
+        version: *id005
+        createdAt: &id006
+          type: string
+          format: date-time
+        updatedAt: &id007
+          type: string
+          format: date-time
+    Scene:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - projectId
+      - position
+      - revision
+      - spec
+      - createdAt
+      - updatedAt
+      properties:
+        id: *id002
+        projectId: *id002
+        position:
+          type: integer
+          minimum: 0
+        revision: *id005
+        spec:
+          $ref: '#/components/schemas/SceneSpec'
+        createdAt: *id006
+        updatedAt: *id007
+    Revision:
+      type: object
+      additionalProperties: false
+      required:
+      - revision
+      - spec
+      - createdAt
+      properties:
+        revision: *id005
+        spec:
+          $ref: '#/components/schemas/SceneSpec'
+        createdAt: *id006
+    ProjectPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Project'
+        continue: *id002
+    SceneList:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Scene'

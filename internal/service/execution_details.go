@@ -10,27 +10,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-func checkPaidExecution(snapshot map[string]any, approved bool) error {
-	if approved {
-		return nil
-	}
-	steps, _, err := unstructured.NestedSlice(snapshot, "steps")
-	if err != nil {
-		return err
-	}
-	for _, entry := range steps {
-		step, ok := entry.(map[string]any)
-		if !ok {
-			return workflow.ErrInvalid
-		}
-		ref := statusString(step, "providerRef")
-		if ref != "" && ref != "mock" {
-			return ErrPaidExecutionApproval
-		}
-	}
-	return nil
-}
-
 func validateExecutionInputs(snapshot, inputs map[string]any) error {
 	definitions, _, err := unstructured.NestedSlice(snapshot, "inputs")
 	if err != nil {
@@ -113,4 +92,22 @@ func (s *Executions) Artifacts(ctx context.Context, id string) ([]string, error)
 		refs = []string{}
 	}
 	return refs, err
+}
+
+func validateLocalExecution(snapshot map[string]any) error {
+	steps, _, err := unstructured.NestedSlice(snapshot, "steps")
+	if err != nil {
+		return err
+	}
+	for _, entry := range steps {
+		step, ok := entry.(map[string]any)
+		if !ok {
+			return workflow.ErrInvalid
+		}
+		ref := statusString(step, "providerRef")
+		if ref != "" && ref != "mock" {
+			return fmt.Errorf("%w: external generation workflows have been retired", workflow.ErrInvalid)
+		}
+	}
+	return nil
 }

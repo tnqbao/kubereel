@@ -483,3 +483,13 @@ func openTestDatabase(t *testing.T) *sql.DB {
 
 	return db
 }
+
+func TestRenderTaskFlagValidation(t *testing.T) {
+	for _, args := range [][]string{
+		nil, {"--task", "task.json", "--output", "result.mp4"}, {"--task", "task.json", "--input", "request.json"}, {"--task", "task.json", "extra"}, {"--input", "request.json"}, {"--output", "result.mp4"}, {"--unknown"},
+	} {
+		if err := runRenderCommand(context.Background(), args, config.Defaults()); err == nil {
+			t.Fatalf("accepted render flags %q", args)
+		}
+	}
+}

@@ -11,7 +11,8 @@ coverage.out
 *.db-shm
 *.db-wal
 
-# Internal specification and agent handoff docs
-/SPEC.md
-/AGENTS.md
+# Local agent handoff
 /context.txt
+
+# Frontend dependencies
+/web/node_modules/

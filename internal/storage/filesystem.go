@@ -436,3 +436,35 @@ func (s *Filesystem) Close() error {
 
 	return err
 }
+
+// CleanupIncomplete removes unpublished temporary files before the single writer starts accepting uploads.
+// WalkDir never follows symlinks. Callers must restrict prefix to an application-owned namespace.
+func (s *Filesystem) CleanupIncomplete(ctx context.Context, prefix string) error {
+	if err := validateKey(prefix); err != nil {
+		return err
+	}
+	return filepath.WalkDir(filepath.Join(s.root, filepath.FromSlash(prefix)), func(current string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("inspect incomplete artifacts: %w", err)
+		}
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasPrefix(name, ".kubereel-") {
+			return nil
+		}
+		suffix := strings.TrimPrefix(name, ".kubereel-")
+		raw, decodeErr := hex.DecodeString(suffix)
+		if decodeErr != nil || len(raw) != 16 {
+			return nil
+		}
+		if err = os.Remove(current); err != nil {
+			return fmt.Errorf("remove unpublished artifact: %w", err)
+		}
+		return nil
+	})
+}

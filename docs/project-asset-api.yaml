@@ -1,0 +1,305 @@
+openapi: 3.0.3
+info:
+  title: KubeReel Project Source Asset API
+  version: 1.0.0
+  description: R04 streaming ingestion. Uploads require an active owned project. Reads
+    and deletion remain available to the owner after project archival. The original
+    filename is metadata, and storage paths/transfer leases are private. Format is
+    pinned by the validated extension and checked through FFprobe; image signatures
+    and UTF-8 subtitles are checked separately. Pending transfers never appear in
+    the catalog or become scene inputs. Asset deletion is fenced before removing bytes
+    and is blocked by every scene-revision reference. Source media metadata is stored
+    in SQLite; source bodies are filesystem/object-store files. Default byte limit
+    is 1 GiB per source, subtitles have a 2 MiB cap, global source budget is 5 GiB
+    (ASSET_QUOTA_BYTES), global asset count is bounded at 10000, and two uploads may
+    be active concurrently. All source states and archived-project sources count toward
+    quota until deletion completes. Supported filename suffixes are .mp4, .mov, .m4v,
+    .mkv, .webm, .avi, .mp3, .wav, .m4a, .aac, .ogg, .flac, .png, .jpg, .jpeg, .webp,
+    .srt, .ass, .vtt. Media has at most 32 streams and 8192-pixel source dimensions;
+    finite timed media is limited to 86400 seconds. FFprobe has a 30-second deadline
+    and bounded diagnostics. HTTP requests have a 10-minute read deadline. Every upload
+    derives SHA-256, and the optional header enforces a client-provided digest. Filename
+    limits count UTF-8 bytes.
+servers:
+- url: /api/v1
+paths:
+  /projects/{id}/assets:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema: &id002
+        type: string
+        pattern: ^[a-f0-9]{32}$
+    post:
+      summary: Stream and validate a project source asset.
+      security: &id004
+      - bearer: []
+      - session: []
+        csrf: []
+      parameters:
+      - name: name
+        in: query
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+      - name: X-Content-SHA256
+        in: header
+        required: false
+        schema:
+          type: string
+          pattern: ^[a-fA-F0-9]{64}$
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: Validated, atomically published asset.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+          headers:
+            Location:
+              schema:
+                type: string
+              description: Asset metadata URL.
+        '400': &id001
+          description: Structured validation, ownership, concurrency or storage error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '409': *id001
+        '413': *id001
+        '503':
+          description: 'Busy ingestion, unavailable FFprobe or storage failure. Busy
+            responses include Retry-After: 5.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '507':
+          description: Source quota, asset-count limit or underlying filesystem capacity
+            exhausted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    get:
+      summary: List owned READY sources, including sources in an archived project.
+      security: &id003
+      - bearer: []
+      - session: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: continue
+        in: query
+        required: false
+        schema: *id002
+      responses:
+        '200':
+          description: Keyset-paginated assets.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetPage'
+        default: *id001
+  /projects/{id}/assets/{asset}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema: *id002
+    - name: asset
+      in: path
+      required: true
+      schema: *id002
+    get:
+      summary: Read immutable source metadata.
+      security: *id003
+      responses:
+        '200':
+          description: Owned source metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        default: *id001
+    delete:
+      summary: Delete an unreferenced source. Current and historical scene references
+        return 409.
+      security: *id004
+      responses:
+        '204':
+          description: Source bytes and metadata deleted.
+        '404': *id001
+        '409': *id001
+        default: *id001
+  /projects/{id}/assets/{asset}/download:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema: *id002
+    - name: asset
+      in: path
+      required: true
+      schema: *id002
+    get:
+      summary: Stream owned source media with HTTP Range support.
+      security: *id003
+      parameters:
+      - name: Range
+        in: header
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Complete source body with derived Content-Type, safe inline
+            filename, SHA-256 ETag and no-store cache policy.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Requested byte range.
+          headers:
+            Content-Range:
+              schema:
+                type: string
+        '304':
+          description: Matching conditional request.
+        '416':
+          description: Unsatisfiable byte range.
+        default: *id001
+    head:
+      summary: Read source response headers without a body.
+      security: *id003
+      responses:
+        '200':
+          description: Source Content-Length, Content-Type, ETag and range headers.
+        default: *id001
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+    session:
+      type: apiKey
+      in: cookie
+      name: kubereel_session
+    csrf:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+  schemas:
+    Error:
+      type: object
+      required:
+      - error
+      - message
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+    MediaStream:
+      type: object
+      properties:
+        kind:
+          type: string
+        codec:
+          type: string
+        width:
+          type: integer
+          minimum: 0
+          maximum: 8192
+        height:
+          type: integer
+          minimum: 0
+          maximum: 8192
+        packets:
+          type: integer
+          format: int64
+          description: Counted for subtitle validation.
+    Media:
+      type: object
+      properties:
+        format:
+          type: string
+        durationSeconds:
+          type: number
+          minimum: 0
+          maximum: 86400
+        streams:
+          type: array
+          minItems: 1
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/MediaStream'
+    Asset:
+      type: object
+      required:
+      - id
+      - projectId
+      - name
+      - kind
+      - contentType
+      - sizeBytes
+      - sha256
+      - media
+      - createdAt
+      properties:
+        id: *id002
+        projectId: *id002
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+          - video
+          - image
+          - audio
+          - subtitle
+        contentType:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+          minimum: 1
+        sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        media:
+          $ref: '#/components/schemas/Media'
+        createdAt:
+          type: string
+          format: date-time
+    AssetPage:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Asset'
+        continue: *id002

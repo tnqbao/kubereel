@@ -178,14 +178,14 @@ case "$target" in
   *output.mp4)
     width="${FAKE_OUT_WIDTH:-640}"
     height="${FAKE_OUT_HEIGHT:-360}"
-    printf '{"format":{"format_name":"mov,mp4,m4a"},"streams":[{"codec_type":"video","codec_name":"h264","width":%s,"height":%s},{"codec_type":"audio","codec_name":"aac"}]}\n' "$width" "$height"
+    printf '{"format":{"format_name":"mov,mp4,m4a","duration":"3.0"},"streams":[{"codec_type":"video","codec_name":"h264","r_frame_rate":"24/1","width":%s,"height":%s},{"codec_type":"audio","codec_name":"aac"}]}\n' "$width" "$height"
     ;;
   *audio.media)
     printf '{"format":{"format_name":"wav"},"streams":[{"codec_type":"audio","codec_name":"pcm_s16le"}]}\n'
     ;;
   *)
     fmt="${FAKE_INPUT_FORMAT:-mov,mp4}"
-    printf '{"format":{"format_name":"%s"},"streams":[{"codec_type":"video","codec_name":"mpeg4","width":320,"height":240}]}\n' "$fmt"
+    printf '{"format":{"format_name":"%s","duration":"1.5"},"streams":[{"codec_type":"video","codec_name":"mpeg4","width":320,"height":240}]}\n' "$fmt"
     ;;
 esac
 `
@@ -379,5 +379,31 @@ func putFileIntoStore(t *testing.T, store storage.Store, key, localPath string) 
 	defer file.Close()
 	if err := store.Put(context.Background(), key, file); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMetadataOutputIsBounded(t *testing.T) {
+	output := limitedBuffer{limit: 32}
+	if _, err := output.Write(make([]byte, 64)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := output.Write(nil); err != nil {
+		t.Fatal(err)
+	}
+	if output.buf.Len() != 32 || !output.overflow {
+		t.Fatal("probe output limit was not preserved")
+	}
+}
+
+func TestInspectFileRejectsDecoderErrors(t *testing.T) {
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("FFprobe is required")
+	}
+	filename := filepath.Join(t.TempDir(), "invalid.png")
+	if err := os.WriteFile(filename, []byte("not a PNG"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New().InspectFile(context.Background(), filename, "png_pipe"); err == nil {
+		t.Fatal("decoder errors were ignored despite FFprobe returning success")
 	}
 }
