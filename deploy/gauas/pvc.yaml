@@ -1,0 +1,13 @@
+# Managed separately from Helm so uninstalling the release preserves application data.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kubereel-data
+  namespace: kubereel
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 10Gi

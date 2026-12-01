@@ -1,0 +1,32 @@
+# Target kubeconfig context: default (master, whale, peguin).
+image:
+  repository: iamqbao/kubereel
+  tag: sha-6c8b483
+  pullPolicy: Always
+
+storage:
+  type: pvc
+  existingClaim: kubereel-data
+  accessMode: ReadWriteOnce
+
+auth:
+  existingSecret: kubereel-setup
+  passwordKey: ""
+  setupTokenKey: setupToken
+
+execution:
+  mode: kubernetes
+  maxConcurrentJobs: 2
+
+ingress:
+  enabled: true
+  className: traefik
+  host: kubereel.gauas.com
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
